@@ -30,6 +30,12 @@ import java.util.concurrent.TimeUnit
 object VpnTimezoneMatcher {
     private const val TAG = "VpnTimezoneMatcher"
     private const val STATE_FILE_NAME = "vpn_timezone_session.json"
+
+    // Pre-file-state builds stored the toggle in SharedPreferences; kept for
+    // one-time migration so updating the app does not silently reset the setting.
+    private const val LEGACY_PREFS_NAME = "vpn_timezone_preferences"
+    private const val LEGACY_KEY_ENABLED = "match_vpn_timezone"
+
     private const val LOOKUP_URL = "https://ipwho.is/"
     private const val TIMEOUT_MS = 5_000
     private const val RETRY_DELAY_SECONDS = 10L
@@ -67,8 +73,10 @@ object VpnTimezoneMatcher {
         val app = context.applicationContext
         if (!isMainProcess(app)) return
         val existing = readState(app)
+        // First run after updating from an older build: carry the toggle over
+        // from the legacy SharedPreferences instead of silently resetting it.
+        val enabled = existing?.enabled ?: migrateEnabledFromLegacyPrefs(app)
         val epoch = System.currentTimeMillis()
-        val enabled = isEnabled(app)
         val saved = writeState(app, epoch, enabled, null)
         if (!saved) {
             RenjanaLog.e(TAG, "Could not mark the VPN timezone session start")
@@ -177,6 +185,7 @@ object VpnTimezoneMatcher {
     fun whenTimezoneReady(context: Context, callback: (String?) -> Unit) {
         val app = context.applicationContext
         if (!isEnabled(app)) {
+            RenjanaLog.d(TAG, "VPN timezone matching is disabled; launching guest without it")
             // Restore the device timezone if an earlier launch in this process had
             // locked it to a previous session's VPN timezone.
             TimeZone.setDefault(null)
@@ -387,5 +396,13 @@ object VpnTimezoneMatcher {
         Application.getProcessName() == context.packageName
     } catch (_: Throwable) {
         true
+    }
+
+    /** Reads the toggle from the SharedPreferences used by pre-file-state builds. */
+    private fun migrateEnabledFromLegacyPrefs(app: Context): Boolean = try {
+        app.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(LEGACY_KEY_ENABLED, false)
+    } catch (_: Throwable) {
+        false
     }
 }

@@ -192,17 +192,26 @@ object CoreHooks {
                     // Rewrite the Activity's data dir to the virtual path
                     val mBaseField = try {
                         XposedHelpers.findField(activity.javaClass, "mBase")
-                    } catch (e: Exception) {
+                    } catch (_: Throwable) {
                         // ContextThemeWrapper.mBase
-                        XposedHelpers.findField(Context::class.java.superclass, "mBase")
+                        try {
+                            XposedHelpers.findField(Context::class.java.superclass, "mBase")
+                        } catch (_: Throwable) {
+                            null
+                        }
                     }
 
-                    val baseContext = mBaseField.get(activity) as? Context
+                    val baseContext = mBaseField?.get(activity) as? Context
                     if (baseContext != null) {
-                        // Override the data directory in ContextImpl
+                        // Override the data directory in ContextImpl.
+                        // NOTE: findField throws NoSuchFieldError (an Error, not an
+                        // Exception) when the field is absent — e.g. when the base
+                        // context is already a VirtualContext, which virtualizes its
+                        // own directories. Catch Throwable so the hook chain keeps
+                        // running (overrideSharedPrefsPath below) instead of dying.
                         val mDataDirField = try {
                             XposedHelpers.findField(baseContext.javaClass, "mDataDir")
-                        } catch (e: Exception) {
+                        } catch (_: Throwable) {
                             null
                         }
                         if (mDataDirField != null) {
@@ -216,7 +225,7 @@ object CoreHooks {
                         // Override SharedPreferences path
                         overrideSharedPrefsPath(baseContext, dataPath, instanceId)
                     }
-                } catch (e: Exception) {
+                } catch (e: Throwable) {
                     RenjanaLog.e(TAG, "Error in Activity.onCreate.beforeHook: ${e.message}")
                 }
             }
