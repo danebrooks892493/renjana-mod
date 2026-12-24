@@ -608,8 +608,7 @@ object CoreHooks {
     }
 
     RenjanaLog.v(TAG, "File redirected: $originalPath -> $rewrittenPath")
-}
-                    }
+     }
                 } catch (e: Exception) {
                     RenjanaLog.e(TAG, "Error in File(String).afterHook: ${e.message}")
                 } finally {
