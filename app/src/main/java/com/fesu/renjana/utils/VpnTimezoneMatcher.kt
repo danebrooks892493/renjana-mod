@@ -26,7 +26,7 @@ object VpnTimezoneMatcher {
     private const val TAG = "VpnTimezoneMatcher"
     private const val PREFS_NAME = "vpn_timezone_preferences"
     private const val KEY_ENABLED = "match_vpn_timezone"
-    private const val LOOKUP_URL = "https://ipapi.co/json/"
+    private const val LOOKUP_URL = "https://ipwho.is/"
     private const val TIMEOUT_MS = 5_000
     private const val RETRY_DELAY_SECONDS = 10L
 
@@ -291,15 +291,22 @@ object VpnTimezoneMatcher {
                     in 500..599 -> "service unavailable"
                     else -> "request rejected"
                 }
-                updateStatus("VPN detected; ipapi.co HTTP $statusCode ($explanation). Retrying...")
+                updateStatus("VPN detected; ipwho.is HTTP $statusCode ($explanation). Retrying...")
                 RenjanaLog.w(TAG, "IP timezone service returned HTTP $statusCode")
                 return null
             }
 
             val response = connection.inputStream.bufferedReader().use { it.readText() }
-            val timeZoneId = JSONObject(response).optString("timezone")
+            val result = JSONObject(response)
+            if (!result.optBoolean("success", false)) {
+                val reason = result.optString("message", "lookup was rejected")
+                updateStatus("VPN detected; ipwho.is $reason. Retrying...")
+                RenjanaLog.w(TAG, "ipwho.is lookup failed: $reason")
+                return null
+            }
+            val timeZoneId = result.optJSONObject("timezone")?.optString("id").orEmpty()
             if (timeZoneId !in availableTimeZones) {
-                updateStatus("VPN detected, but ipapi.co returned an invalid timezone. Retrying...")
+                updateStatus("VPN detected, but ipwho.is returned an invalid timezone. Retrying...")
                 RenjanaLog.w(TAG, "IP timezone service returned an invalid timezone")
                 return null
             }
@@ -313,9 +320,9 @@ object VpnTimezoneMatcher {
     }
 
     private fun lookupFailureStatus(error: Exception): String = when (error) {
-        is SocketTimeoutException -> "VPN detected; ipapi.co request timed out. Retrying..."
+        is SocketTimeoutException -> "VPN detected; ipwho.is request timed out. Retrying..."
         is UnknownHostException -> "VPN detected; DNS lookup failed. Check Proton VPN connectivity."
-        is SSLException -> "VPN detected; secure connection to ipapi.co failed. Retrying..."
-        else -> "VPN detected; ipapi.co request failed (${error.javaClass.simpleName}). Retrying..."
+        is SSLException -> "VPN detected; secure connection to ipwho.is failed. Retrying..."
+        else -> "VPN detected; ipwho.is request failed (${error.javaClass.simpleName}). Retrying..."
     }
 }

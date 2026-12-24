@@ -156,7 +156,7 @@ fun SettingsScreen(
             SettingsToggleRow(
                 icon = Icons.Filled.Public,
                 title = "Match timezone to VPN IP",
-                subtitle = "For new guest launches: waits for a VPN timezone, then keeps it until close. ipapi.co sees your VPN exit IP.",
+                subtitle = "For new guest launches: waits for a VPN timezone, then keeps it until close. ipwho.is sees your VPN exit IP.",
                 checked = matchVpnTimezone,
                 onCheckedChange = { enabled ->
                     if (VpnTimezoneMatcher.setEnabled(RenjanaApplication.get(), enabled)) {
