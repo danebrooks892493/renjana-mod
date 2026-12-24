@@ -8,15 +8,20 @@ import android.content.res.AssetManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.os.Bundle
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import com.fesu.renjana.hooks.CoreHooks
 import com.fesu.renjana.hooks.PineHookManager
 import com.fesu.renjana.models.Instance
 import com.fesu.renjana.utils.RenjanaLog
+import com.fesu.renjana.utils.VpnTimezoneMatcher
 import com.fesu.renjana.virtual.VirtualContext
 import kotlinx.coroutines.launch
 import java.lang.reflect.Method
@@ -95,6 +100,8 @@ abstract class StubActivity : Activity() {
 
     private var guestActivity: Activity? = null
     private var virtualClassLoader: VirtualClassLoader? = null
+    private var hostStarted = false
+    private var hostResumed = false
     private var guestClassName: String = ""
     private var instanceId: String = ""
     private var guestPackageName: String = ""
@@ -215,6 +222,7 @@ abstract class StubActivity : Activity() {
 
         try {
             CoreHooks.currentInstanceId.set(instanceId)
+            VpnTimezoneMatcher.start(com.fesu.renjana.RenjanaApplication.get())
 
             val baseDataPath = dataPath.ifEmpty {
                 "${filesDir.parent}/instances/$instanceId"
@@ -303,32 +311,66 @@ abstract class StubActivity : Activity() {
                 )
             }
 
-            // 5. Assign the instance's Google account in THIS process — the map the
-            // hooks consult lives per-process, so the main-process assignment in
-            // InstanceLauncher was invisible here.
-            val assignedAccountId = accountId
-            if (instance.config.enableGms && assignedAccountId != null) {
+            if (VpnTimezoneMatcher.isWaitingForTimezone()) {
+                showVpnTimezoneWaitScreen()
+            }
+            VpnTimezoneMatcher.whenTimezoneReady { timezoneId ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (timezoneId != null) {
+                        RenjanaLog.i(TAG, "Starting guest with VPN timezone $timezoneId")
+                    }
+                    continueGuestLaunch(instance, launchInfo, apkPath, packageName, accountId, savedInstanceState)
+                }
+            }
+        } catch (e: Exception) {
+            RenjanaLog.e(TAG, "Failed to launch guest $guestClassName: ${e.message}", e)
+            finish()
+        }
+    }
+
+    private fun showVpnTimezoneWaitScreen() {
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(32, 32, 32, 32)
+        }
+        container.addView(ProgressBar(this))
+        container.addView(TextView(this).apply {
+            text = "Waiting for VPN timezone..."
+            gravity = Gravity.CENTER
+            setPadding(0, 24, 0, 0)
+        })
+        setContentView(container)
+    }
+
+    private fun continueGuestLaunch(
+        instance: Instance,
+        launchInfo: ApkLoader.GuestLaunchInfo,
+        apkPath: String,
+        packageName: String,
+        accountId: String?,
+        savedInstanceState: Bundle?
+    ) {
+        try {
+            // Assign the account in this process; guest hooks consult a process-local map.
+            if (instance.config.enableGms && accountId != null) {
                 try {
                     com.fesu.renjana.RenjanaApplication.get().applicationScope.launch(kotlinx.coroutines.Dispatchers.IO) {
                         com.fesu.renjana.RenjanaApplication.get().googleSignInVirtualizer
-                            .assignAccountToInstance(instanceId, assignedAccountId)
+                            .assignAccountToInstance(instanceId, accountId)
                     }
                 } catch (e: Throwable) {
                     RenjanaLog.w(TAG, "GMS account assignment failed: ${e.message}")
                 }
             }
 
-            // Apply static hardware spoofing to the isolated subprocess
             if (instance.config.enableFingerprint) {
                 com.fesu.renjana.hooks.DeviceFingerprint.applyDeviceSpoofToProcess(instance.config, instanceId)
             }
 
-            // Bypass VectorDrawableCompat checks in both host and guest ClassLoaders
             bypassVectorDrawableCheck()
 
-            // 6. Boot the guest's Application — framework order:
-            //    construct + attach → ContentProviders → Application.onCreate().
-            //    Skipping this is why guest apps with SDK init in Application crashed.
             guestApplication = createAndAttachGuestApplication(launchInfo.applicationClass)
             virtualContext?.guestApplication = guestApplication
             runGuestProviders(launchInfo.providers)
@@ -341,16 +383,12 @@ abstract class StubActivity : Activity() {
                 }
             }
 
-            // 7. Load and instantiate guest Activity
             val guestClass = virtualClassLoader!!.loadGuestClass(guestClassName)
             guestActivity = guestClass.getDeclaredConstructor().newInstance() as Activity
 
             cacheLifecycleMethods(guestClass)
             attachGuestToHost()
 
-            // 8. Intercept the guest's internal navigation (startActivity to its own
-            //    activities would be Permission-Denied: the components belong to the
-            //    guest app's UID, not ours). The hook redirects them onto stubs.
             guestActivity?.let { guest ->
                 try {
                     com.fesu.renjana.hooks.ActivityStarterHook.cacheInstanceInfo(
@@ -364,20 +402,29 @@ abstract class StubActivity : Activity() {
             }
 
             val guestIntent = intent.getParcelableExtra<Intent>(EXTRA_GUEST_ORIGINAL_INTENT)
-            if (guestIntent != null) {
-                setGuestIntent(guestIntent)
-            }
+            if (guestIntent != null) setGuestIntent(guestIntent)
 
             reportStateToService(InstanceNotificationManager.ACTION_OPEN_INSTANCE)
 
-            // Invoke directly — do NOT elvis on the result: onCreate returns void
-            // (null), so `?.invoke(...) ?: warn` would warn on every successful call.
             if (onCreateMethod != null) {
                 onCreateMethod!!.invoke(guestActivity, savedInstanceState)
             } else {
                 RenjanaLog.w(TAG, "Guest $guestClassName has no onCreate method")
             }
-
+            if (hostStarted) {
+                try {
+                    onStartMethod?.invoke(guestActivity)
+                } catch (e: Exception) {
+                    RenjanaLog.w(TAG, "Guest onStart failed: ${e.message}")
+                }
+            }
+            if (hostResumed) {
+                try {
+                    onResumeMethod?.invoke(guestActivity)
+                } catch (e: Exception) {
+                    RenjanaLog.w(TAG, "Guest onResume failed: ${e.message}")
+                }
+            }
         } catch (e: Exception) {
             RenjanaLog.e(TAG, "Failed to launch guest $guestClassName: ${e.message}", e)
             finish()
@@ -805,6 +852,7 @@ abstract class StubActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        hostStarted = true
         try { onStartMethod?.invoke(guestActivity) } catch (e: Exception) {
             RenjanaLog.w(TAG, "Guest onStart failed: ${e.message}")
         }
@@ -812,6 +860,7 @@ abstract class StubActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        hostResumed = true
         // Mark this instance as the currently active one
         ActivityStubManager.onStubResumed(instanceId, getStubIndex())
         reportStateToService(InstanceNotificationManager.ACTION_OPEN_INSTANCE)
@@ -824,6 +873,7 @@ abstract class StubActivity : Activity() {
         try { onPauseMethod?.invoke(guestActivity) } catch (e: Exception) {
             RenjanaLog.w(TAG, "Guest onPause failed: ${e.message}")
         }
+        hostResumed = false
         super.onPause()
     }
 
@@ -831,6 +881,7 @@ abstract class StubActivity : Activity() {
         try { onStopMethod?.invoke(guestActivity) } catch (e: Exception) {
             RenjanaLog.w(TAG, "Guest onStop failed: ${e.message}")
         }
+        hostStarted = false
         super.onStop()
     }
 
