@@ -156,11 +156,17 @@ fun SettingsScreen(
             SettingsToggleRow(
                 icon = Icons.Filled.Public,
                 title = "Match timezone to VPN IP",
-                subtitle = "For new guest launches: waits for a VPN timezone, then keeps it until close. ipwho.is sees your VPN exit IP.",
+                subtitle = "Checks the VPN exit-IP timezone once via ipwho.is, then applies it to every guest until Renjana is closed.",
                 checked = matchVpnTimezone,
                 onCheckedChange = { enabled ->
                     if (VpnTimezoneMatcher.setEnabled(RenjanaApplication.get(), enabled)) {
                         matchVpnTimezone = enabled
+                        if (enabled) {
+                            // Run the single per-session VPN IP timezone check now.
+                            VpnTimezoneMatcher.start(RenjanaApplication.get())
+                        } else {
+                            VpnTimezoneMatcher.stop()
+                        }
                     }
                 }
             )

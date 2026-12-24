@@ -223,7 +223,8 @@ abstract class StubActivity : Activity() {
 
         try {
             CoreHooks.currentInstanceId.set(instanceId)
-            VpnTimezoneMatcher.start(com.fesu.renjana.RenjanaApplication.get())
+            // The VPN timezone is resolved once per session (when the toggle was
+            // enabled); this launch only consumes the shared session state.
 
             val baseDataPath = dataPath.ifEmpty {
                 "${filesDir.parent}/instances/$instanceId"
@@ -312,14 +313,14 @@ abstract class StubActivity : Activity() {
                 )
             }
 
-            if (VpnTimezoneMatcher.isWaitingForTimezone()) {
+            if (VpnTimezoneMatcher.isWaitingForTimezone(applicationContext)) {
                 showVpnTimezoneWaitScreen()
             }
-            VpnTimezoneMatcher.whenTimezoneReady { timezoneId ->
+            VpnTimezoneMatcher.whenTimezoneReady(applicationContext) { timezoneId ->
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
                     if (timezoneId != null) {
-                        RenjanaLog.i(TAG, "Starting guest with VPN timezone $timezoneId")
+                        RenjanaLog.i(TAG, "Starting guest with session VPN timezone $timezoneId")
                     }
                     continueGuestLaunch(instance, launchInfo, apkPath, packageName, accountId, savedInstanceState)
                 }
@@ -338,15 +339,12 @@ abstract class StubActivity : Activity() {
         }
         container.addView(ProgressBar(this))
         container.addView(TextView(this).apply {
-            text = "Looking for a VPN network..."
+            text = "Waiting for the VPN timezone check to finish..."
             gravity = Gravity.CENTER
             setPadding(0, 24, 0, 0)
             vpnWaitStatus = this
         })
         setContentView(container)
-        VpnTimezoneMatcher.setStatusListener { status ->
-            vpnWaitStatus?.text = status
-        }
     }
 
     private fun continueGuestLaunch(
@@ -901,9 +899,8 @@ abstract class StubActivity : Activity() {
         try { onDestroyMethod?.invoke(guestActivity) } catch (e: Exception) {
             RenjanaLog.w(TAG, "Guest onDestroy failed: ${e.message}")
         }
-        if (isFinishing) {
-            com.fesu.renjana.utils.VpnTimezoneMatcher.stop()
-        }
+        // The VPN timezone session intentionally outlives individual guest
+        // launches; it only ends when the Renjana app itself is closed.
         vpnWaitStatus = null
         // Release this stub back to the pool
         ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)

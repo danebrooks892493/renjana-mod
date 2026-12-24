@@ -104,6 +104,10 @@ class RenjanaApplication : Application() {
         com.fesu.renjana.hooks.DeviceFingerprint.initialize(this)
         RenjanaLog.i(TAG, "DeviceFingerprint initialized")
 
+        // Mark the start of a Renjana session for the VPN IP timezone feature
+        // (one check per session; only acts in the main process).
+        com.fesu.renjana.utils.VpnTimezoneMatcher.onAppSessionStart(this)
+
         // Initialize the GoogleSignInVirtualizer singleton early so that any later
         // GoogleSignInVirtualizer.get() call (e.g. from hooks) finds it ready,
         // avoiding the singleton init race with the lazy property below.

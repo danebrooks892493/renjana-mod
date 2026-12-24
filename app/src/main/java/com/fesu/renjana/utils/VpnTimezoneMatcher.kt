@@ -1,18 +1,15 @@
 package com.fesu.renjana.utils
 
+import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Handler
-import android.os.Looper
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
-import java.net.UnknownHostException
 import java.net.URL
-import javax.net.ssl.SSLException
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -20,15 +17,23 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * Locks each guest process to the timezone returned for its first successful VPN IP lookup.
+ * Resolves the VPN exit-IP timezone ONCE per Renjana session and applies it to every
+ * guest launch until the Renjana app is closed.
+ *
+ * The single check runs when the toggle is enabled in Settings (or at app start if it
+ * was left enabled), in the MAIN process only. Guest apps run in separate :p0–:p9
+ * processes, so the result is shared through a small JSON file instead of
+ * SharedPreferences (which do not stay in sync across processes). A per-session
+ * epoch is written by the main process at startup; closing the app starts a new
+ * epoch, which invalidates the previous timezone and triggers one fresh check.
  */
 object VpnTimezoneMatcher {
     private const val TAG = "VpnTimezoneMatcher"
-    private const val PREFS_NAME = "vpn_timezone_preferences"
-    private const val KEY_ENABLED = "match_vpn_timezone"
+    private const val STATE_FILE_NAME = "vpn_timezone_session.json"
     private const val LOOKUP_URL = "https://ipwho.is/"
     private const val TIMEOUT_MS = 5_000
     private const val RETRY_DELAY_SECONDS = 10L
+    private const val GUEST_POLL_INTERVAL_MS = 1_000L
 
     private val availableTimeZones = TimeZone.getAvailableIDs().toSet()
     private val executor: ScheduledExecutorService =
@@ -36,49 +41,61 @@ object VpnTimezoneMatcher {
             Thread(task, "VpnTimezoneLookup").apply { isDaemon = true }
         }
     private val lock = Any()
-    private val readyCallbacks = mutableListOf<(String?) -> Unit>()
-    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var appContext: Context? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var sessionStarted = false
-    private var sessionEnabled = false
     private var lookupInFlight = false
     private var retryFuture: ScheduledFuture<*>? = null
-    private var resolvedTimezoneId: String? = null
-    private var sessionGeneration = 0L
-    private var statusMessage = "Looking for a VPN network..."
-    private var statusListener: ((String) -> Unit)? = null
+
+    private data class State(
+        val epoch: Long,
+        val enabled: Boolean,
+        val timezoneId: String?
+    )
+
+    // ── Session lifecycle (main process) ─────────────────────────────────────
+
+    /**
+     * Marks the start of a Renjana session: writes a new epoch (invalidating any
+     * timezone resolved in a previous session) and, if matching is already enabled,
+     * runs the single per-session VPN IP timezone check. Call once from
+     * Application.onCreate; only acts in the main process.
+     */
+    fun onAppSessionStart(context: Context) {
+        val app = context.applicationContext
+        if (!isMainProcess(app)) return
+        val existing = readState(app)
+        val epoch = System.currentTimeMillis()
+        val enabled = isEnabled(app)
+        val saved = writeState(app, epoch, enabled, null)
+        if (!saved) {
+            RenjanaLog.e(TAG, "Could not mark the VPN timezone session start")
+        }
+        if (enabled) start(app)
+    }
 
     fun isEnabled(context: Context): Boolean =
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_ENABLED, false)
+        readState(context)?.enabled == true
 
     fun setEnabled(context: Context, enabled: Boolean): Boolean {
-        val saved = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(KEY_ENABLED, enabled)
-            .commit()
+        val app = context.applicationContext
+        val epoch = readState(app)?.epoch ?: System.currentTimeMillis()
+        val saved = writeState(app, epoch, enabled, null)
         if (!saved) {
             RenjanaLog.e(TAG, "Could not save VPN timezone setting")
         }
         return saved
     }
 
+    /** Starts the single VPN IP timezone check for this session (main process only). */
     fun start(context: Context) {
         val app = context.applicationContext
         synchronized(lock) {
             if (sessionStarted) return
             sessionStarted = true
-            sessionGeneration++
-            sessionEnabled = isEnabled(app)
-            if (!sessionEnabled) return
-
             appContext = app
-            // Do not expose the device timezone while waiting for the first VPN lookup.
-            TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
-            statusMessage = "Looking for a VPN network..."
 
             val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             if (manager == null) {
@@ -99,7 +116,7 @@ object VpnTimezoneMatcher {
                 val vpnRequest = NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
                     .build()
-                manager.registerNetworkCallback(vpnRequest, callback, Handler(Looper.getMainLooper()))
+                manager.registerNetworkCallback(vpnRequest, callback, android.os.Handler(android.os.Looper.getMainLooper()))
                 networkCallback = callback
             } catch (e: Exception) {
                 RenjanaLog.e(TAG, "Could not monitor VPN state; will keep retrying", e)
@@ -110,54 +127,22 @@ object VpnTimezoneMatcher {
         refresh()
     }
 
-    /**
-     * Runs immediately when matching is disabled or its first VPN timezone is ready.
-     * With matching enabled, guest application code must not start until this fires.
-     */
-    fun whenTimezoneReady(callback: (String?) -> Unit) {
-        val result = synchronized(lock) {
-            when {
-                !sessionStarted || !sessionEnabled -> callback to null
-                resolvedTimezoneId != null -> callback to resolvedTimezoneId
-                else -> {
-                    readyCallbacks += callback
-                    null
-                }
-            }
-        }
-        result?.let { (readyCallback, timezoneId) -> readyCallback(timezoneId) }
-    }
-
-    fun isWaitingForTimezone(): Boolean = synchronized(lock) {
-        sessionStarted && sessionEnabled && resolvedTimezoneId == null
-    }
-
-    fun setStatusListener(listener: ((String) -> Unit)?) {
-        val currentStatus = synchronized(lock) {
-            statusListener = listener
-            statusMessage
-        }
-        listener?.let { mainHandler.post { it(currentStatus) } }
-    }
-
+    /** Ends the session's check and clears the resolved timezone. */
     fun stop() {
         val manager: ConnectivityManager?
         val callback: ConnectivityManager.NetworkCallback?
+        val app: Context?
         synchronized(lock) {
             manager = connectivityManager
             callback = networkCallback
+            app = appContext
             appContext = null
             connectivityManager = null
             networkCallback = null
             sessionStarted = false
-            sessionEnabled = false
             lookupInFlight = false
             retryFuture?.cancel(false)
             retryFuture = null
-            resolvedTimezoneId = null
-            statusListener = null
-            sessionGeneration++
-            readyCallbacks.clear()
         }
 
         if (manager != null && callback != null) {
@@ -167,16 +152,79 @@ object VpnTimezoneMatcher {
                 RenjanaLog.w(TAG, "VPN timezone network callback was already unregistered")
             }
         }
-        TimeZone.setDefault(null)
+        if (app != null) {
+            val current = readState(app)
+            if (current != null) {
+                writeState(app, current.epoch, current.enabled, null)
+            }
+        }
     }
+
+    // ── Guest API (safe from any process) ────────────────────────────────────
+
+    /** The timezone resolved for the current session, or null if none is valid yet. */
+    fun resolvedTimeZoneId(context: Context): String? =
+        readState(context)?.takeIf { it.enabled }?.timezoneId
+
+    fun isWaitingForTimezone(context: Context): Boolean =
+        isEnabled(context) && resolvedTimeZoneId(context) == null
+
+    /**
+     * Applies the session's VPN timezone to this process and runs [callback] with
+     * its id (null when matching is disabled). If the check has not resolved yet,
+     * waits on a background thread until it does.
+     */
+    fun whenTimezoneReady(context: Context, callback: (String?) -> Unit) {
+        val app = context.applicationContext
+        if (!isEnabled(app)) {
+            // Restore the device timezone if an earlier launch in this process had
+            // locked it to a previous session's VPN timezone.
+            TimeZone.setDefault(null)
+            callback(null)
+            return
+        }
+        val timezoneId = resolvedTimeZoneId(app)
+        if (timezoneId != null) {
+            TimeZone.setDefault(TimeZone.getTimeZone(timezoneId))
+            callback(timezoneId)
+            return
+        }
+        // Check still in progress: do not expose the device timezone while waiting.
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+        Thread({
+            while (true) {
+                if (!isEnabled(app)) {
+                    RenjanaLog.i(TAG, "Matching disabled while waiting; launching guest without VPN timezone")
+                    TimeZone.setDefault(null)
+                    callback(null)
+                    return@Thread
+                }
+                val id = resolvedTimeZoneId(app)
+                if (id != null) {
+                    TimeZone.setDefault(TimeZone.getTimeZone(id))
+                    RenjanaLog.i(TAG, "Guest timezone locked to $id from session VPN IP")
+                    callback(id)
+                    return@Thread
+                }
+                try {
+                    Thread.sleep(GUEST_POLL_INTERVAL_MS)
+                } catch (_: InterruptedException) {
+                    return@Thread
+                }
+            }
+        }, "VpnTimezoneGuestWait").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    // ── Lookup (main process) ────────────────────────────────────────────────
 
     private fun refresh() {
         val context: Context
-        val requestGeneration: Long
         synchronized(lock) {
-            if (!sessionStarted || !sessionEnabled || resolvedTimezoneId != null || lookupInFlight) return
+            if (!sessionStarted || lookupInFlight) return
             context = appContext ?: return
-            requestGeneration = sessionGeneration
             retryFuture?.cancel(false)
             retryFuture = null
             lookupInFlight = true
@@ -200,13 +248,11 @@ object VpnTimezoneMatcher {
                     }
                     .sortedByDescending { it == manager.activeNetwork }
                 if (vpnNetworks.isEmpty()) {
-                    updateStatus("No VPN network is visible to Renjana. Check Proton VPN is connected.")
                     RenjanaLog.d(TAG, "No VPN network detected; checking again shortly")
                     retry = true
                     return@execute
                 }
 
-                updateStatus("VPN detected; checking its exit-IP timezone...")
                 var matchingNetwork: Network? = null
                 var timeZoneId: String? = null
                 for (network in vpnNetworks) {
@@ -218,7 +264,7 @@ object VpnTimezoneMatcher {
                 }
                 if (timeZoneId == null) {
                     retry = true
-                    RenjanaLog.w(TAG, "VPN timezone lookup failed; keeping guest launch paused")
+                    RenjanaLog.w(TAG, "VPN timezone lookup failed; will retry")
                     return@execute
                 }
 
@@ -228,27 +274,16 @@ object VpnTimezoneMatcher {
                     return@execute
                 }
 
-                val callbacks = synchronized(lock) {
-                    if (!sessionStarted || !sessionEnabled ||
-                        sessionGeneration != requestGeneration || resolvedTimezoneId != null
-                    ) {
-                        null
-                    } else {
-                        resolvedTimezoneId = timeZoneId
-                        readyCallbacks.toList().also { readyCallbacks.clear() }
-                    }
-                }
-                if (callbacks != null) {
-                    TimeZone.setDefault(TimeZone.getTimeZone(timeZoneId))
-                    updateStatus("VPN timezone matched: $timeZoneId")
-                    RenjanaLog.i(TAG, "Guest timezone locked to $timeZoneId from VPN IP")
-                    setStatusListener(null)
-                    callbacks.forEach { it(timeZoneId) }
+                val epoch = readState(context)?.epoch
+                if (epoch == null || !writeState(context, epoch, true, timeZoneId)) {
+                    retry = true
+                    RenjanaLog.w(TAG, "Could not persist VPN timezone; will retry")
+                } else {
+                    RenjanaLog.i(TAG, "VPN exit-IP timezone for this session: $timeZoneId")
                 }
             } catch (e: Exception) {
                 retry = true
-                updateStatus(lookupFailureStatus(e))
-                RenjanaLog.w(TAG, "VPN timezone lookup failed; keeping guest launch paused: ${e.message}")
+                RenjanaLog.w(TAG, "VPN timezone lookup failed; will retry: ${e.message}")
             } finally {
                 synchronized(lock) { lookupInFlight = false }
                 if (retry) scheduleRetry()
@@ -258,20 +293,12 @@ object VpnTimezoneMatcher {
 
     private fun scheduleRetry() {
         synchronized(lock) {
-            if (!sessionStarted || !sessionEnabled || resolvedTimezoneId != null || retryFuture != null) return
+            if (!sessionStarted || retryFuture != null) return
             retryFuture = executor.schedule({
                 synchronized(lock) { retryFuture = null }
                 refresh()
             }, RETRY_DELAY_SECONDS, TimeUnit.SECONDS)
         }
-    }
-
-    private fun updateStatus(message: String) {
-        val listener = synchronized(lock) {
-            statusMessage = message
-            statusListener
-        }
-        listener?.let { callback -> mainHandler.post { callback(message) } }
     }
 
     private fun lookupTimezone(network: Network): String? {
@@ -291,8 +318,7 @@ object VpnTimezoneMatcher {
                     in 500..599 -> "service unavailable"
                     else -> "request rejected"
                 }
-                updateStatus("VPN detected; ipwho.is HTTP $statusCode ($explanation). Retrying...")
-                RenjanaLog.w(TAG, "IP timezone service returned HTTP $statusCode")
+                RenjanaLog.w(TAG, "IP timezone service returned HTTP $statusCode ($explanation)")
                 return null
             }
 
@@ -300,29 +326,66 @@ object VpnTimezoneMatcher {
             val result = JSONObject(response)
             if (!result.optBoolean("success", false)) {
                 val reason = result.optString("message", "lookup was rejected")
-                updateStatus("VPN detected; ipwho.is $reason. Retrying...")
                 RenjanaLog.w(TAG, "ipwho.is lookup failed: $reason")
                 return null
             }
             val timeZoneId = result.optJSONObject("timezone")?.optString("id").orEmpty()
             if (timeZoneId !in availableTimeZones) {
-                updateStatus("VPN detected, but ipwho.is returned an invalid timezone. Retrying...")
                 RenjanaLog.w(TAG, "IP timezone service returned an invalid timezone")
                 return null
             }
             return timeZoneId
-        } catch (e: Exception) {
-            updateStatus(lookupFailureStatus(e))
-            throw e
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun lookupFailureStatus(error: Exception): String = when (error) {
-        is SocketTimeoutException -> "VPN detected; ipwho.is request timed out. Retrying..."
-        is UnknownHostException -> "VPN detected; DNS lookup failed. Check Proton VPN connectivity."
-        is SSLException -> "VPN detected; secure connection to ipwho.is failed. Retrying..."
-        else -> "VPN detected; ipwho.is request failed (${error.javaClass.simpleName}). Retrying..."
+    // ── Cross-process state file ─────────────────────────────────────────────
+
+    private fun stateFile(context: Context): File =
+        File(context.filesDir, STATE_FILE_NAME).apply { parentFile?.mkdirs() }
+
+    private fun readState(context: Context): State? {
+        return try {
+            val file = stateFile(context)
+            if (!file.exists()) return null
+            val json = JSONObject(file.readText())
+            State(
+                epoch = json.getLong("epoch"),
+                enabled = json.optBoolean("enabled", false),
+                timezoneId = if (json.isNull("timezoneId")) null else json.optString("timezoneId")
+            )
+        } catch (e: Exception) {
+            RenjanaLog.w(TAG, "Could not read VPN timezone state: ${e.message}")
+            null
+        }
+    }
+
+    /** Writes the state atomically (temp file + rename) so guest processes never see a partial write. */
+    private fun writeState(context: Context, epoch: Long, enabled: Boolean, timezoneId: String?): Boolean {
+        return try {
+            val target = stateFile(context)
+            val temp = File(target.parentFile, "${target.name}.tmp")
+            val json = JSONObject()
+                .put("epoch", epoch)
+                .put("enabled", enabled)
+                .put("timezoneId", timezoneId ?: JSONObject.NULL)
+            temp.writeText(json.toString())
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                false
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            RenjanaLog.e(TAG, "Could not write VPN timezone state: ${e.message}")
+            false
+        }
+    }
+
+    private fun isMainProcess(context: Context): Boolean = try {
+        Application.getProcessName() == context.packageName
+    } catch (_: Throwable) {
+        true
     }
 }
