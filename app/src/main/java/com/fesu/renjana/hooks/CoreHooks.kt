@@ -39,6 +39,22 @@ object CoreHooks {
     private val isInsideFileHook = ThreadLocal.withInitial { false }
 
     /**
+     * Update an existing File object through the Xposed helper instead of direct
+     * private-field reflection. Hidden API access is granted during app startup.
+     */
+    private fun setFilePath(file: File, rewrittenPath: String): Boolean {
+        return try {
+            val pathField = XposedHelpers.findField(File::class.java, "path")
+            pathField.isAccessible = true
+            pathField.set(file, rewrittenPath)
+            true
+        } catch (e: Throwable) {
+            RenjanaLog.e(TAG, "Unable to redirect File path: ${e.message}")
+            false
+        }
+    }
+
+    /**
      * Process-wide instance ID for isolated subprocesses (:p0..:p9).
      */
     @Volatile
@@ -584,31 +600,20 @@ object CoreHooks {
                     }
 
                     // Rewrite the path
-                   val rewrittenPath = AntiDetection.rewritePath(
+                    val rewrittenPath = AntiDetection.rewritePath(
                         originalPath, instanceId, requestingPackage
-    )
+                    )
 
-    if (rewrittenPath != originalPath) {
-    // Replace the file's internal path
-    val pathField = try {
-        XposedHelpers.findField(File::class.java, "path")
-    } catch (e: Exception) {
-        @Suppress("SoonBlockedPrivateApi")
-        val field = File::class.java.getDeclaredField("path")
-        field.isAccessible = true
-        field
-    }
+                    if (rewrittenPath != originalPath) {
+                        if (!setFilePath(file, rewrittenPath)) return
 
-    pathField.set(file, rewrittenPath)
+                        val parentDir = File(rewrittenPath).parentFile
+                        if (parentDir != null && !parentDir.exists()) {
+                            parentDir.mkdirs()
+                        }
 
-    // Ensure the target directory exists
-    val parentDir = File(rewrittenPath).parentFile
-    if (parentDir != null && !parentDir.exists()) {
-        parentDir.mkdirs()
-    }
-
-    RenjanaLog.v(TAG, "File redirected: $originalPath -> $rewrittenPath")
-     }
+                        RenjanaLog.v(TAG, "File redirected: $originalPath -> $rewrittenPath")
+                    }
                 } catch (e: Exception) {
                     RenjanaLog.e(TAG, "Error in File(String).afterHook: ${e.message}")
                 } finally {
@@ -644,14 +649,7 @@ object CoreHooks {
                     )
 
                     if (rewrittenPath != originalPath) {
-                        val pathField = try {
-                            XposedHelpers.findField(File::class.java, "path")
-                        } catch (e: Exception) {
-                            val field = File::class.java.getDeclaredField("path")
-                            field.isAccessible = true
-                            field
-                        }
-                        pathField.set(file, rewrittenPath)
+                        if (!setFilePath(file, rewrittenPath)) return
 
                         val parentDir = File(rewrittenPath).parentFile
                         if (parentDir != null && !parentDir.exists()) {
