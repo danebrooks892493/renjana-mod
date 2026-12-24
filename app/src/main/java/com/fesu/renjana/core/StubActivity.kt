@@ -346,7 +346,7 @@ abstract class StubActivity : Activity() {
 
     private fun continueGuestLaunch(
         instance: Instance,
-        launchInfo: ApkLoader.GuestLaunchInfo,
+        launchInfo: GuestLaunchInfo,
         apkPath: String,
         packageName: String,
         accountId: String?,

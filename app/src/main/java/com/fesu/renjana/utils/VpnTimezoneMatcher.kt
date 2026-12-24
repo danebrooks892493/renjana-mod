@@ -4,6 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -84,7 +86,7 @@ object VpnTimezoneMatcher {
                 ) = refresh()
             }
             try {
-                manager.registerDefaultNetworkCallback(callback, executor)
+                manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
                 networkCallback = callback
             } catch (e: Exception) {
                 RenjanaLog.e(TAG, "Could not monitor VPN state; will keep retrying", e)
