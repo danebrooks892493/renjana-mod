@@ -110,6 +110,9 @@ dependencies {
     // work transparently on top of Pine. Required because CoreHooks uses Xposed callback types.
     implementation 'top.canyie.pine:xposed:0.2.0'
 
+    // Hidden API bypass for Android 9+ / HyperOS sandbox processes
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.2'
+
     // Google Play Services (compileOnly for virtualization)
     compileOnly 'com.google.android.gms:play-services-auth:20.7.0'
     compileOnly 'com.google.android.gms:play-services-base:18.2.0'
