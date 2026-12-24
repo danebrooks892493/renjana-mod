@@ -584,29 +584,31 @@ object CoreHooks {
                     }
 
                     // Rewrite the path
-                    val rewrittenPath = AntiDetection.rewritePath(
+                   val rewrittenPath = AntiDetection.rewritePath(
                         originalPath, instanceId, requestingPackage
-                    )
+    )
 
-                    if (rewrittenPath != originalPath) {
-                        // Replace the file's internal path
-                        val pathField = try {
-                            XposedHelpers.findField(File::class.java, "path")
-                        } catch (e: Exception) {
-                            val field = File::class.java.getDeclaredField("path")
-                            field.isAccessible = true
-                            field
-                        }
+    if (rewrittenPath != originalPath) {
+    // Replace the file's internal path
+    val pathField = try {
+        XposedHelpers.findField(File::class.java, "path")
+    } catch (e: Exception) {
+        @Suppress("SoonBlockedPrivateApi")
+        val field = File::class.java.getDeclaredField("path")
+        field.isAccessible = true
+        field
+    }
 
-                        pathField.set(file, rewrittenPath)
+    pathField.set(file, rewrittenPath)
 
-                        // Ensure the target directory exists
-                        val parentDir = File(rewrittenPath).parentFile
-                        if (parentDir != null && !parentDir.exists()) {
-                            parentDir.mkdirs()
-                        }
+    // Ensure the target directory exists
+    val parentDir = File(rewrittenPath).parentFile
+    if (parentDir != null && !parentDir.exists()) {
+        parentDir.mkdirs()
+    }
 
-                        RenjanaLog.v(TAG, "File redirected: $originalPath -> $rewrittenPath")
+    RenjanaLog.v(TAG, "File redirected: $originalPath -> $rewrittenPath")
+}
                     }
                 } catch (e: Exception) {
                     RenjanaLog.e(TAG, "Error in File(String).afterHook: ${e.message}")
