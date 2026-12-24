@@ -111,7 +111,7 @@ dependencies {
     implementation 'top.canyie.pine:xposed:0.2.0'
 
     // Hidden API bypass for Android 9+ / HyperOS sandbox processes
-    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:6.2'
+    implementation 'org.lsposed.hiddenapibypass:hiddenapibypass:4.3'
 
     // Google Play Services (compileOnly for virtualization)
     compileOnly 'com.google.android.gms:play-services-auth:20.7.0'
