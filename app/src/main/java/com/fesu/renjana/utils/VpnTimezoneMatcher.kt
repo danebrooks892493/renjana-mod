@@ -7,7 +7,7 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.os.Build
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -103,12 +103,12 @@ object VpnTimezoneMatcher {
 
             try {
                 val filter = IntentFilter(ACTION_SETTINGS_CHANGED)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    @Suppress("DEPRECATION")
-                    app.registerReceiver(receiver, filter)
-                }
+                ContextCompat.registerReceiver(
+                    app,
+                    receiver,
+                    filter,
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
                 manager.registerDefaultNetworkCallback(callback)
             } catch (e: Exception) {
                 try {
