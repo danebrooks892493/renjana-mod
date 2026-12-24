@@ -166,12 +166,12 @@ object CoreHooks {
     }
 
     /**
-     * Hook Activity.performCreate() to inject virtual context before Activity.onCreate().
+     * Hook Activity.onCreate() to inject virtual context before guest activity initialization.
      *
-     * This runs after the Activity object is created but before its onCreate() is called,
-     * giving us a chance to swap out the base context with a virtual one.
+     * This runs at the public lifecycle entry point, before the guest's own onCreate() logic
+     * is invoked, giving us a chance to swap out the base context with a virtual one.
      */
-    fun createActivityPerformCreateHook(): XC_MethodHook {
+    fun createActivityOnCreateHook(): XC_MethodHook {
         return object : XC_MethodHook() {
             override fun beforeHookedMethod(param: MethodHookParam) {
                 try {
@@ -186,7 +186,7 @@ object CoreHooks {
                         return
                     }
 
-                    RenjanaLog.d(TAG, "Activity.performCreate for $packageName in instance $instanceId")
+                    RenjanaLog.d(TAG, "Activity.onCreate for $packageName in instance $instanceId")
 
                     // Rewrite the Activity's data dir to the virtual path
                     val mBaseField = try {
@@ -216,7 +216,7 @@ object CoreHooks {
                         overrideSharedPrefsPath(baseContext, dataPath, instanceId)
                     }
                 } catch (e: Exception) {
-                    RenjanaLog.e(TAG, "Error in Activity.performCreate.beforeHook: ${e.message}")
+                    RenjanaLog.e(TAG, "Error in Activity.onCreate.beforeHook: ${e.message}")
                 }
             }
         }

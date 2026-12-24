@@ -234,7 +234,7 @@ object PineHookManager {
 
                 // ── Install all hooks via XposedBridge (bridged to Pine by pine:xposed) ──
                 hookActivityThread()
-                hookActivityPerformCreate()
+                hookActivityOnCreate()
                 hookPackageManager(classLoader)
                 hookGoogleSignIn(classLoader)
                 hookSharedPreferences()
@@ -433,17 +433,15 @@ object PineHookManager {
     }
 
     /**
-     * Hook Activity.performCreate to inject virtual context before onCreate.
-     * Target: android.app.Activity.performCreate(Bundle)
+     * Hook Activity.onCreate to inject virtual context before guest activity initialization.
+     * Target: android.app.Activity.onCreate(Bundle)
      */
-    private fun hookActivityPerformCreate() {
+    private fun hookActivityOnCreate() {
         try {
-            val method = Activity::class.java.getDeclaredMethod(
-                "performCreate", Bundle::class.java
-            )
-            safeHook(method, CoreHooks.createActivityPerformCreateHook(), "Activity.performCreate")
+            val method = Activity::class.java.getDeclaredMethod("onCreate", Bundle::class.java)
+            safeHook(method, CoreHooks.createActivityOnCreateHook(), "Activity.onCreate")
         } catch (e: Throwable) {
-            RenjanaLog.w(TAG, "Activity.performCreate not found: ${e.message}")
+            RenjanaLog.w(TAG, "Activity.onCreate not found: ${e.message}")
         }
     }
 
