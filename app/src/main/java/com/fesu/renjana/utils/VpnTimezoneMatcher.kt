@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
@@ -12,6 +13,7 @@ import java.net.URL
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
@@ -39,6 +41,7 @@ object VpnTimezoneMatcher {
     private var sessionStarted = false
     private var sessionEnabled = false
     private var lookupInFlight = false
+    private var retryFuture: ScheduledFuture<*>? = null
     private var resolvedTimezoneId: String? = null
     private var sessionGeneration = 0L
 
@@ -86,7 +89,10 @@ object VpnTimezoneMatcher {
                 ) = refresh()
             }
             try {
-                manager.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+                val vpnRequest = NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+                    .build()
+                manager.registerNetworkCallback(callback, vpnRequest, Handler(Looper.getMainLooper()))
                 networkCallback = callback
             } catch (e: Exception) {
                 RenjanaLog.e(TAG, "Could not monitor VPN state; will keep retrying", e)
@@ -131,6 +137,8 @@ object VpnTimezoneMatcher {
             sessionStarted = false
             sessionEnabled = false
             lookupInFlight = false
+            retryFuture?.cancel(false)
+            retryFuture = null
             resolvedTimezoneId = null
             sessionGeneration++
             readyCallbacks.clear()
@@ -153,6 +161,8 @@ object VpnTimezoneMatcher {
             if (!sessionStarted || !sessionEnabled || resolvedTimezoneId != null || lookupInFlight) return
             context = appContext ?: return
             requestGeneration = sessionGeneration
+            retryFuture?.cancel(false)
+            retryFuture = null
             lookupInFlight = true
         }
 
@@ -167,27 +177,35 @@ object VpnTimezoneMatcher {
                 }
                 connectivityManager = manager
 
-                val network = manager.activeNetwork
-                val capabilities = network?.let(manager::getNetworkCapabilities)
-                if (network == null ||
-                    capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
-                ) {
-                    if (networkCallback == null) retry = true
+                val vpnNetworks = manager.allNetworks
+                    .filter { network ->
+                        manager.getNetworkCapabilities(network)
+                            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                    }
+                    .sortedByDescending { it == manager.activeNetwork }
+                if (vpnNetworks.isEmpty()) {
+                    RenjanaLog.d(TAG, "No VPN network detected; checking again shortly")
+                    retry = true
                     return@execute
                 }
 
-                val timeZoneId = lookupTimezone(network)
+                var matchingNetwork: Network? = null
+                var timeZoneId: String? = null
+                for (network in vpnNetworks) {
+                    timeZoneId = lookupTimezone(network)
+                    if (timeZoneId != null) {
+                        matchingNetwork = network
+                        break
+                    }
+                }
                 if (timeZoneId == null) {
                     retry = true
                     RenjanaLog.w(TAG, "VPN timezone lookup failed; keeping guest launch paused")
                     return@execute
                 }
 
-                val currentNetwork = manager.activeNetwork
-                val currentCapabilities = currentNetwork?.let(manager::getNetworkCapabilities)
-                if (currentNetwork != network ||
-                    currentCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true
-                ) {
+                val currentCapabilities = matchingNetwork?.let(manager::getNetworkCapabilities)
+                if (currentCapabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) != true) {
                     retry = true
                     return@execute
                 }
@@ -218,7 +236,13 @@ object VpnTimezoneMatcher {
     }
 
     private fun scheduleRetry() {
-        executor.schedule({ refresh() }, RETRY_DELAY_SECONDS, TimeUnit.SECONDS)
+        synchronized(lock) {
+            if (!sessionStarted || !sessionEnabled || resolvedTimezoneId != null || retryFuture != null) return
+            retryFuture = executor.schedule({
+                synchronized(lock) { retryFuture = null }
+                refresh()
+            }, RETRY_DELAY_SECONDS, TimeUnit.SECONDS)
+        }
     }
 
     private fun lookupTimezone(network: Network): String? {
