@@ -1,6 +1,8 @@
 package com.fesu.renjana
 
 import android.app.Application
+import android.content.Context
+import android.os.Build
 import com.fesu.renjana.core.ActivityStubManager
 import com.fesu.renjana.core.AppManager
 import com.fesu.renjana.core.DeviceRepository
@@ -17,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.lsposed.hiddenapibypass.HiddenApiBypass
 
 class RenjanaApplication : Application() {
 
@@ -64,6 +67,18 @@ class RenjanaApplication : Application() {
      */
     @Volatile
     var bubbleService: QuickSwitchBubbleService? = null
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        // Bypass hidden-API restrictions early (API 28+) before Pine/hooks initialize
+        // across both the main process and :p0–:p9 cloned-app processes.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                HiddenApiBypass.addHiddenApiExemptions("")
+            } catch (_: Throwable) {
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
