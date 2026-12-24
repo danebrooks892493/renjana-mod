@@ -9,7 +9,10 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
 import java.net.URL
+import javax.net.ssl.SSLException
 import java.util.TimeZone
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
@@ -214,7 +217,6 @@ object VpnTimezoneMatcher {
                     }
                 }
                 if (timeZoneId == null) {
-                    updateStatus("VPN detected, but the timezone lookup failed. Retrying...")
                     retry = true
                     RenjanaLog.w(TAG, "VPN timezone lookup failed; keeping guest launch paused")
                     return@execute
@@ -245,7 +247,7 @@ object VpnTimezoneMatcher {
                 }
             } catch (e: Exception) {
                 retry = true
-                updateStatus("VPN lookup error; retrying. Check VPN internet access.")
+                updateStatus(lookupFailureStatus(e))
                 RenjanaLog.w(TAG, "VPN timezone lookup failed; keeping guest launch paused: ${e.message}")
             } finally {
                 synchronized(lock) { lookupInFlight = false }
@@ -282,7 +284,14 @@ object VpnTimezoneMatcher {
 
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
                 val statusCode = connection.responseCode
-                updateStatus("VPN detected, but ipapi.co returned HTTP $statusCode. Retrying...")
+                val explanation = when (statusCode) {
+                    HttpURLConnection.HTTP_UNAUTHORIZED, HttpURLConnection.HTTP_FORBIDDEN ->
+                        "access denied"
+                    429 -> "rate limited"
+                    in 500..599 -> "service unavailable"
+                    else -> "request rejected"
+                }
+                updateStatus("VPN detected; ipapi.co HTTP $statusCode ($explanation). Retrying...")
                 RenjanaLog.w(TAG, "IP timezone service returned HTTP $statusCode")
                 return null
             }
@@ -295,8 +304,18 @@ object VpnTimezoneMatcher {
                 return null
             }
             return timeZoneId
+        } catch (e: Exception) {
+            updateStatus(lookupFailureStatus(e))
+            throw e
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun lookupFailureStatus(error: Exception): String = when (error) {
+        is SocketTimeoutException -> "VPN detected; ipapi.co request timed out. Retrying..."
+        is UnknownHostException -> "VPN detected; DNS lookup failed. Check Proton VPN connectivity."
+        is SSLException -> "VPN detected; secure connection to ipapi.co failed. Retrying..."
+        else -> "VPN detected; ipapi.co request failed (${error.javaClass.simpleName}). Retrying..."
     }
 }
