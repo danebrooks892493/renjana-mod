@@ -34,6 +34,7 @@ object VpnTimezoneMatcher {
         }
     private val lock = Any()
     private val readyCallbacks = mutableListOf<(String?) -> Unit>()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private var appContext: Context? = null
     private var connectivityManager: ConnectivityManager? = null
@@ -44,6 +45,8 @@ object VpnTimezoneMatcher {
     private var retryFuture: ScheduledFuture<*>? = null
     private var resolvedTimezoneId: String? = null
     private var sessionGeneration = 0L
+    private var statusMessage = "Looking for a VPN network..."
+    private var statusListener: ((String) -> Unit)? = null
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -72,6 +75,7 @@ object VpnTimezoneMatcher {
             appContext = app
             // Do not expose the device timezone while waiting for the first VPN lookup.
             TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+            statusMessage = "Looking for a VPN network..."
 
             val manager = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             if (manager == null) {
@@ -125,6 +129,14 @@ object VpnTimezoneMatcher {
         sessionStarted && sessionEnabled && resolvedTimezoneId == null
     }
 
+    fun setStatusListener(listener: ((String) -> Unit)?) {
+        val currentStatus = synchronized(lock) {
+            statusListener = listener
+            statusMessage
+        }
+        listener?.let { mainHandler.post { it(currentStatus) } }
+    }
+
     fun stop() {
         val manager: ConnectivityManager?
         val callback: ConnectivityManager.NetworkCallback?
@@ -140,6 +152,7 @@ object VpnTimezoneMatcher {
             retryFuture?.cancel(false)
             retryFuture = null
             resolvedTimezoneId = null
+            statusListener = null
             sessionGeneration++
             readyCallbacks.clear()
         }
@@ -184,11 +197,13 @@ object VpnTimezoneMatcher {
                     }
                     .sortedByDescending { it == manager.activeNetwork }
                 if (vpnNetworks.isEmpty()) {
+                    updateStatus("No VPN network is visible to Renjana. Check Proton VPN is connected.")
                     RenjanaLog.d(TAG, "No VPN network detected; checking again shortly")
                     retry = true
                     return@execute
                 }
 
+                updateStatus("VPN detected; checking its exit-IP timezone...")
                 var matchingNetwork: Network? = null
                 var timeZoneId: String? = null
                 for (network in vpnNetworks) {
@@ -199,6 +214,7 @@ object VpnTimezoneMatcher {
                     }
                 }
                 if (timeZoneId == null) {
+                    updateStatus("VPN detected, but the timezone lookup failed. Retrying...")
                     retry = true
                     RenjanaLog.w(TAG, "VPN timezone lookup failed; keeping guest launch paused")
                     return@execute
@@ -222,11 +238,14 @@ object VpnTimezoneMatcher {
                 }
                 if (callbacks != null) {
                     TimeZone.setDefault(TimeZone.getTimeZone(timeZoneId))
+                    updateStatus("VPN timezone matched: $timeZoneId")
                     RenjanaLog.i(TAG, "Guest timezone locked to $timeZoneId from VPN IP")
+                    setStatusListener(null)
                     callbacks.forEach { it(timeZoneId) }
                 }
             } catch (e: Exception) {
                 retry = true
+                updateStatus("VPN lookup error; retrying. Check VPN internet access.")
                 RenjanaLog.w(TAG, "VPN timezone lookup failed; keeping guest launch paused: ${e.message}")
             } finally {
                 synchronized(lock) { lookupInFlight = false }
@@ -245,6 +264,14 @@ object VpnTimezoneMatcher {
         }
     }
 
+    private fun updateStatus(message: String) {
+        val listener = synchronized(lock) {
+            statusMessage = message
+            statusListener
+        }
+        listener?.let { callback -> mainHandler.post { callback(message) } }
+    }
+
     private fun lookupTimezone(network: Network): String? {
         val connection = network.openConnection(URL(LOOKUP_URL)) as HttpURLConnection
         try {
@@ -254,13 +281,16 @@ object VpnTimezoneMatcher {
             connection.setRequestProperty("Accept", "application/json")
 
             if (connection.responseCode != HttpURLConnection.HTTP_OK) {
-                RenjanaLog.w(TAG, "IP timezone service returned HTTP ${connection.responseCode}")
+                val statusCode = connection.responseCode
+                updateStatus("VPN detected, but ipapi.co returned HTTP $statusCode. Retrying...")
+                RenjanaLog.w(TAG, "IP timezone service returned HTTP $statusCode")
                 return null
             }
 
             val response = connection.inputStream.bufferedReader().use { it.readText() }
             val timeZoneId = JSONObject(response).optString("timezone")
             if (timeZoneId !in availableTimeZones) {
+                updateStatus("VPN detected, but ipapi.co returned an invalid timezone. Retrying...")
                 RenjanaLog.w(TAG, "IP timezone service returned an invalid timezone")
                 return null
             }

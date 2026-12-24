@@ -102,6 +102,7 @@ abstract class StubActivity : Activity() {
     private var virtualClassLoader: VirtualClassLoader? = null
     private var hostStarted = false
     private var hostResumed = false
+    private var vpnWaitStatus: TextView? = null
     private var guestClassName: String = ""
     private var instanceId: String = ""
     private var guestPackageName: String = ""
@@ -337,11 +338,15 @@ abstract class StubActivity : Activity() {
         }
         container.addView(ProgressBar(this))
         container.addView(TextView(this).apply {
-            text = "Waiting for VPN timezone..."
+            text = "Looking for a VPN network..."
             gravity = Gravity.CENTER
             setPadding(0, 24, 0, 0)
+            vpnWaitStatus = this
         })
         setContentView(container)
+        VpnTimezoneMatcher.setStatusListener { status ->
+            vpnWaitStatus?.text = status
+        }
     }
 
     private fun continueGuestLaunch(
@@ -899,6 +904,7 @@ abstract class StubActivity : Activity() {
         if (isFinishing) {
             com.fesu.renjana.utils.VpnTimezoneMatcher.stop()
         }
+        vpnWaitStatus = null
         // Release this stub back to the pool
         ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)
         reportStateToService(InstanceNotificationManager.ACTION_STOP_INSTANCE)
