@@ -92,7 +92,7 @@ object VpnTimezoneMatcher {
                 val vpnRequest = NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
                     .build()
-                manager.registerNetworkCallback(callback, vpnRequest, Handler(Looper.getMainLooper()))
+                manager.registerNetworkCallback(vpnRequest, callback, Handler(Looper.getMainLooper()))
                 networkCallback = callback
             } catch (e: Exception) {
                 RenjanaLog.e(TAG, "Could not monitor VPN state; will keep retrying", e)
