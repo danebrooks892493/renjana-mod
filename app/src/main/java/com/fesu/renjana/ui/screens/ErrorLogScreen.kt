@@ -3,21 +3,16 @@ package com.fesu.renjana.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Info
@@ -81,7 +76,6 @@ fun ErrorLogScreen(
             onCopy = {
                 copyToClipboard(context, selectedContent!!)
                 viewModel.clearMessage()
-                viewModel.clearMessage() // reset
             },
             onShare = { shareLog(context, selectedContent!!) }
         )
@@ -226,6 +220,8 @@ private fun ErrorLogDetailScreen(
     onCopy: () -> Unit,
     onShare: () -> Unit
 ) {
+    val logLines = remember(content) { content.lines() }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -255,18 +251,21 @@ private fun ErrorLogDetailScreen(
             color = MaterialTheme.colorScheme.surfaceVariant
         ) {
             SelectionContainer {
-                Text(
-                    text = content,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(12.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = 11.sp,
-                        lineHeight = 16.sp
-                    )
-                )
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(12.dp)
+                ) {
+                    items(logLines.size) { index ->
+                        Text(
+                            text = logLines[index],
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp
+                            )
+                        )
+                    }
+                }
             }
         }
     }
