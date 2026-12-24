@@ -1,6 +1,7 @@
 package com.fesu.renjana.hooks
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -251,6 +252,23 @@ object CoreHooks {
     }
 
     // ==================== 2. PackageManager Hooks ====================
+
+    /**
+     * Guest components are not installed as components under the host UID.
+     * Ignore guest state changes instead of forwarding them to the real
+     * PackageManager, which rejects them with a SecurityException.
+     */
+    fun createSetComponentEnabledSettingHook(): XC_MethodHook {
+        return object : XC_MethodHook() {
+            override fun beforeHookedMethod(param: MethodHookParam) {
+                val component = param.args.firstOrNull() as? ComponentName ?: return
+                if (!packageDataPaths.containsKey(component.packageName)) return
+
+                param.result = null
+                RenjanaLog.d(TAG, "Ignored component state change for guest ${component.flattenToShortString()}")
+            }
+        }
+    }
 
     /**
      * Hook ApplicationPackageManager.getApplicationInfo() to spoof the uid.

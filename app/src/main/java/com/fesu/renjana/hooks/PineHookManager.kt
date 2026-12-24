@@ -511,6 +511,11 @@ object PineHookManager {
                     "getPackagesForUid" ->
                         safeHook(m, CoreHooks.createGetPackagesForUidHook(),
                             "ApplicationPackageManager.getPackagesForUid")
+                    "setComponentEnabledSetting" ->
+                        if (m.parameterTypes.firstOrNull() == android.content.ComponentName::class.java) {
+                            safeHook(m, CoreHooks.createSetComponentEnabledSettingHook(),
+                                "ApplicationPackageManager.setComponentEnabledSetting")
+                        }
                 }
             }
         } catch (e: Throwable) {
