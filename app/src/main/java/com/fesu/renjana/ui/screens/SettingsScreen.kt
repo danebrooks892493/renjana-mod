@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.fesu.renjana.RenjanaApplication
+import com.fesu.renjana.utils.VpnTimezoneMatcher
 import kotlinx.coroutines.launch
 import com.fesu.renjana.ui.theme.AccentBlue
 import com.fesu.renjana.ui.theme.AccentGreen
@@ -59,6 +61,9 @@ fun SettingsScreen(
 ) {
     val instanceManager = remember { RenjanaApplication.get().instanceManager }
     val instanceCount by instanceManager.getInstanceCount().collectAsState(initial = 0)
+    var matchVpnTimezone by remember {
+        mutableStateOf(VpnTimezoneMatcher.isEnabled(RenjanaApplication.get()))
+    }
     var showClearAllDialog by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -141,6 +146,24 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        Spacer(modifier = Modifier.height(20.dp))
+
+        // ── Network ──
+        SectionTitle("Network")
+        SettingsCard {
+            SettingsToggleRow(
+                icon = Icons.Filled.Public,
+                title = "Match timezone to VPN IP",
+                subtitle = "Uses ipapi.co while a VPN is active; the service sees your VPN exit IP.",
+                checked = matchVpnTimezone,
+                onCheckedChange = { enabled ->
+                    if (VpnTimezoneMatcher.setEnabled(RenjanaApplication.get(), enabled)) {
+                        matchVpnTimezone = enabled
+                    }
+                }
+            )
         }
 
         Spacer(modifier = Modifier.height(20.dp))

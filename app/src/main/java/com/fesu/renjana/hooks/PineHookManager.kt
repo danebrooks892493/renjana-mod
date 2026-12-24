@@ -8,6 +8,7 @@ import com.fesu.renjana.RenjanaApplication
 import com.fesu.renjana.models.Instance
 import com.fesu.renjana.models.InstanceConfig
 import com.fesu.renjana.utils.RenjanaLog
+import com.fesu.renjana.utils.VpnTimezoneMatcher
 import com.fesu.renjana.virtual.GuestInfoCache
 import dalvik.system.DexClassLoader
 import de.robv.android.xposed.XC_MethodHook
@@ -190,6 +191,9 @@ object PineHookManager {
                         .forEach { java.io.File(this, it).mkdirs() }
                 }
                 CoreHooks.registerPackage(packageName, appDataPath, instanceId)
+                if (android.app.Application.getProcessName() != RenjanaApplication.get().packageName) {
+                    VpnTimezoneMatcher.start(RenjanaApplication.get())
+                }
                 // H5: the guest ClassLoader is the PRIMARY instance lookup key.
                 // ThreadLocal (below) is only a fast-path hint that is unset on
                 // binder threads where most hooks actually fire.

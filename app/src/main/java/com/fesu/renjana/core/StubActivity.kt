@@ -845,6 +845,9 @@ abstract class StubActivity : Activity() {
         try { onDestroyMethod?.invoke(guestActivity) } catch (e: Exception) {
             RenjanaLog.w(TAG, "Guest onDestroy failed: ${e.message}")
         }
+        if (isFinishing) {
+            com.fesu.renjana.utils.VpnTimezoneMatcher.stop()
+        }
         // Release this stub back to the pool
         ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)
         reportStateToService(InstanceNotificationManager.ACTION_STOP_INSTANCE)
