@@ -378,6 +378,13 @@ object CoreHooks {
             override fun afterHookedMethod(param: MethodHookParam) {
                 try {
                     val packageName = param.args[0] as? String ?: return
+                    val flags = param.args.getOrNull(1)?.let { packageInfoFlags ->
+                        packageInfoFlags.javaClass.getMethod("getValue")
+                            .invoke(packageInfoFlags) as? Long
+                    } ?: return
+                    val signatureFlags = PackageManager.GET_SIGNING_CERTIFICATES.toLong()
+                    if (flags and signatureFlags == 0L) return
+
                     val packageInfo = param.result as? PackageInfo ?: return
 
                     if (SignatureSpoof.hasCachedSignatures(packageName)) {
