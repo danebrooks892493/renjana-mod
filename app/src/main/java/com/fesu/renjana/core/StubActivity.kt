@@ -633,20 +633,11 @@ abstract class StubActivity : Activity() {
                 resField.set(guest, guestRes)
             } catch (_: Throwable) {}
 
-            try {
-                val themeField = android.view.ContextThemeWrapper::class.java.getDeclaredField("mTheme")
-                themeField.isAccessible = true
-                themeField.set(guest, this.theme)
-            } catch (_: Throwable) {}
-
-            // AppCompatDelegate reads ContextThemeWrapper.mThemeResource reflectively
-            // to apply the manifest theme; seed it with the guest's effective theme
-            // (activity's own, falling back to the application's).
+            // Apply the guest theme through the public API instead of copying private
+            // ContextThemeWrapper fields, which is restricted on modern Android.
             if (effectiveGuestTheme != 0) {
                 try {
-                    val themeResField = android.view.ContextThemeWrapper::class.java.getDeclaredField("mThemeResource")
-                    themeResField.isAccessible = true
-                    themeResField.setInt(guest, effectiveGuestTheme)
+                    guest.setTheme(effectiveGuestTheme)
                 } catch (_: Throwable) {}
             }
 
@@ -1047,15 +1038,6 @@ abstract class StubActivity : Activity() {
 
     private var guestTheme: Resources.Theme? = null
 
-    private val stubThemeResource: Int
-        get() = try {
-            val f = android.view.ContextThemeWrapper::class.java.getDeclaredField("mThemeResource")
-            f.isAccessible = true
-            f.getInt(this)
-        } catch (_: Throwable) {
-            0
-        }
-
     override fun getTheme(): Resources.Theme {
         val guestRes = virtualClassLoader?.getResources(this)
         if (guestRes != null) {
@@ -1069,10 +1051,8 @@ abstract class StubActivity : Activity() {
                         guestTheme?.applyStyle(effectiveGuestTheme, true)
                     } catch (_: Throwable) {}
                 } else {
-                    val hostTheme = stubThemeResource.takeIf { it != 0 }
-                        ?: com.fesu.renjana.R.style.Theme_Renjana
                     try {
-                        guestTheme?.applyStyle(hostTheme, true)
+                        guestTheme?.applyStyle(com.fesu.renjana.R.style.Theme_Renjana, true)
                     } catch (_: Throwable) {}
                 }
             }
