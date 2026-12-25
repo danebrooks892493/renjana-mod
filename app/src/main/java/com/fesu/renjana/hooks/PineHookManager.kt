@@ -806,7 +806,31 @@ object PineHookManager {
             RenjanaLog.w(TAG, "Failed to hook NotificationManager.notify: ${e.message}")
         }
     }
+    private fun hookPendingIntent() {
+        try {
+            val pendingIntentClass = Class.forName("android.app.PendingIntent")
+            for (m in pendingIntentClass.declaredMethods) {
+                if (m.name == "getBroadcast" && m.parameterTypes.contains(android.content.Intent::class.java)) {
+                    safeHook(m, CoreHooks.createPendingIntentHook(), "PendingIntent.getBroadcast")
+                }
+                if (m.name == "getActivity" && m.parameterTypes.contains(android.content.Intent::class.java)) {
+                    safeHook(m, CoreHooks.createPendingIntentHook(), "PendingIntent.getActivity")
+                }
+            }
+        } catch (e: Throwable) {
+            RenjanaLog.w(TAG, "Failed to hook PendingIntent: ${e.message}")
+        }
+    }
 
+    private fun hookTimezone() {
+        try {
+            val timeZoneClass = Class.forName("java.util.TimeZone")
+            val getDefaultMethod = timeZoneClass.getDeclaredMethod("getDefault")
+            safeHook(getDefaultMethod, CoreHooks.createTimeZoneHook(), "TimeZone.getDefault")
+        } catch (e: Throwable) {
+            RenjanaLog.w(TAG, "Failed to hook TimeZone.getDefault: ${e.message}")
+        }
+    }
     // ── Utility Methods ────────────────────────────────────────────────────
 
     /**
