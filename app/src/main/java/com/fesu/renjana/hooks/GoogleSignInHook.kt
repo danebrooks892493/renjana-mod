@@ -595,7 +595,13 @@ object GoogleSignInHook {
      * Original signature: GetCredentialResponse getCredential(Context, GetCredentialRequest)
      */
     private fun hookCredentialManager(classLoader: ClassLoader, instanceId: String): Boolean {
-        return try {
+        return try 
+            try {
+                classLoader.loadClass("androidx.credentials.CredentialManager")
+            } catch (e: ClassNotFoundException) {
+                RenjanaLog.d(TAG, "CredentialManager not in guest classpath. Skipping CredentialManager hook.")
+                return false
+            }
             val credentialManagerClass = XposedHelpers.findClass(
                 "androidx.credentials.CredentialManager",
                 classLoader
