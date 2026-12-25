@@ -895,36 +895,39 @@ abstract class StubActivity : Activity() {
         }
     }
 
-    override fun onDestroy() {
-        try { onDestroyMethod?.invoke(guestActivity) } catch (e: Exception) {
-            RenjanaLog.w(TAG, "Guest onDestroy failed: ${e.message}")
-        }
-        // The VPN timezone session intentionally outlives individual guest
-        // launches; it only ends when the Renjana app itself is closed.
-        vpnWaitStatus = null
-        // Release this stub back to the pool
-        ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)
-        reportStateToService(InstanceNotificationManager.ACTION_STOP_INSTANCE)
-        
-        // FIX: Clean up leaked receivers from guest SDKs (Ads, Firebase, Cronet)
+override fun onDestroy() {
+    // CRITICAL: Clean up receivers BEFORE calling guest onDestroy
+    // This ensures we catch all receivers even if the guest crashes
+    try {
         (baseContext as? VirtualContext)?.cleanupAllReceivers()
-        
-        guestActivity = null
-        virtualClassLoader = null
-        super.onDestroy()
-
-        // Clean subprocess memory management:
-        // When this activity is finishing and running in its isolated subprocess (:pX),
-        // cleanly terminate the subprocess to immediately free 100% of memory and static heap.
-        if (isFinishing) {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                try {
-                    RenjanaLog.i(TAG, "Cleanly terminating subprocess :p${getStubIndex()} (pid=${android.os.Process.myPid()})")
-                    android.os.Process.killProcess(android.os.Process.myPid())
-                } catch (_: Throwable) {}
-            }, 300)
-        }
+    } catch (e: Exception) {
+        RenjanaLog.w(TAG, "Receiver cleanup failed: ${e.message}")
     }
+    
+    try { 
+        onDestroyMethod?.invoke(guestActivity) 
+    } catch (e: Exception) {
+        RenjanaLog.w(TAG, "Guest onDestroy failed: ${e.message}")
+    }
+    
+    vpnWaitStatus = null
+    ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)
+    reportStateToService(InstanceNotificationManager.ACTION_STOP_INSTANCE)
+    
+    guestActivity = null
+    virtualClassLoader = null
+    super.onDestroy()
+
+    // Subprocess termination logic remains the same...
+    if (isFinishing) {
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            try {
+                RenjanaLog.i(TAG, "Cleanly terminating subprocess :p${getStubIndex()} (pid=${android.os.Process.myPid()})")
+                android.os.Process.killProcess(android.os.Process.myPid())
+            } catch (_: Throwable) {}
+        }, 300)
+    }
+}
 
     private fun reportStateToService(action: String) {
         if (instanceId.isEmpty()) return
