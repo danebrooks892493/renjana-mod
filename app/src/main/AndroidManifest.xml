@@ -55,7 +55,7 @@
         <activity
             android:name=".core.StubActivity_0"
             android:exported="false"
-            android:process=":p0"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -64,7 +64,7 @@
         <activity
             android:name=".core.StubActivity_1"
             android:exported="false"
-            android:process=":p1"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -73,7 +73,7 @@
         <activity
             android:name=".core.StubActivity_2"
             android:exported="false"
-            android:process=":p2"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -82,7 +82,7 @@
         <activity
             android:name=".core.StubActivity_3"
             android:exported="false"
-            android:process=":p3"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -91,7 +91,7 @@
         <activity
             android:name=".core.StubActivity_4"
             android:exported="false"
-            android:process=":p4"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -100,7 +100,7 @@
         <activity
             android:name=".core.StubActivity_5"
             android:exported="false"
-            android:process=":p5"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -109,7 +109,7 @@
         <activity
             android:name=".core.StubActivity_6"
             android:exported="false"
-            android:process=":p6"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -118,7 +118,7 @@
         <activity
             android:name=".core.StubActivity_7"
             android:exported="false"
-            android:process=":p7"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -127,7 +127,7 @@
         <activity
             android:name=".core.StubActivity_8"
             android:exported="false"
-            android:process=":p8"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"
@@ -136,7 +136,7 @@
         <activity
             android:name=".core.StubActivity_9"
             android:exported="false"
-            android:process=":p9"
+            android:process=":guest"
             android:taskAffinity="com.fesu.renjana.guest"
             android:theme="@style/Theme.Renjana.Stub"
             android:hardwareAccelerated="true"

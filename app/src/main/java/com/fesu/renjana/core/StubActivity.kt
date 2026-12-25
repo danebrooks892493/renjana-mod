@@ -43,6 +43,17 @@ abstract class StubActivity : Activity() {
     companion object {
         private const val TAG = "StubActivity"
 
+        /**
+         * One guest process now hosts every Activity of an instance, so the guest's
+         * ClassLoader / Application / sandbox Context must be created ONCE and shared.
+         * A second DexClassLoader over the same APK produces distinct Class objects, so
+         * statics and singletons would reset on every Activity hop (Splash <-> Main loop).
+         */
+        private val guestLoaders = java.util.concurrent.ConcurrentHashMap<String, VirtualClassLoader>()
+        private val guestApps = java.util.concurrent.ConcurrentHashMap<String, Application>()
+        private val guestContexts = java.util.concurrent.ConcurrentHashMap<String, VirtualContext>()
+        @Volatile private var appHookInstalled = false
+
         /** Intent extra: fully-qualified guest Activity class name */
         const val EXTRA_GUEST_ACTIVITY_CLASS = "stub_guest_class"
 
@@ -239,7 +250,9 @@ abstract class StubActivity : Activity() {
             //    real isolation surface (attachBaseContext runs before mIntent is set,
             //    so the wrap there never fires — the context is built here instead).
             val resolvedPackageName = packageName.ifEmpty { null }
-            virtualContext = VirtualContext(this, effectiveDataPath, resolvedPackageName)
+            virtualContext = guestContexts.getOrPut(instanceId) {
+                VirtualContext(this, effectiveDataPath, resolvedPackageName)
+            }
 
             // 2. Isolated classloader for the guest APK (base + splits)
             val optimizedDir = java.io.File(effectiveDataPath, "dex_opt").apply { mkdirs() }
@@ -249,14 +262,16 @@ abstract class StubActivity : Activity() {
             // can't be dlopen'ed straight from the zip, so extract them once into
             // the instance dir (idempotent across launches).
             val guestNativeLibDir = resolveGuestNativeLibDir(apkPath, packageName, effectiveDataPath)
-            virtualClassLoader = VirtualClassLoader(
-                apkPath = apkPath,
-                instanceId = instanceId,
-                optimizedDir = optimizedDir,
-                guestPackageName = packageName,
-                nativeLibDir = guestNativeLibDir,
-                parent = classLoader
-            )
+            virtualClassLoader = guestLoaders.getOrPut(instanceId) {
+                VirtualClassLoader(
+                    apkPath = apkPath,
+                    instanceId = instanceId,
+                    optimizedDir = optimizedDir,
+                    guestPackageName = packageName,
+                    nativeLibDir = guestNativeLibDir,
+                    parent = classLoader
+                )
+            }
 
             // Serve the guest's merged Resources through the VirtualContext — guest
             // Application/SDK init reads resource IDs (google_app_id etc.) and would
@@ -374,17 +389,25 @@ abstract class StubActivity : Activity() {
 
             bypassVectorDrawableCheck()
 
-            guestApplication = createAndAttachGuestApplication(launchInfo.applicationClass)
-            virtualContext?.guestApplication = guestApplication
-            runGuestProviders(launchInfo.providers)
-            guestApplication?.let { app ->
-                try {
-                    app.onCreate()
-                    RenjanaLog.i(TAG, "Guest Application started: ${launchInfo.applicationClass}")
-                } catch (e: Throwable) {
-                    RenjanaLog.w(TAG, "Guest Application.onCreate failed (non-fatal): ${e.message}")
+            val guestPkg = instance.packageName
+            guestApplication = guestApps[guestPkg]
+            if (guestApplication == null) {
+                guestApplication = createAndAttachGuestApplication(launchInfo.applicationClass)
+                virtualContext?.guestApplication = guestApplication
+                runGuestProviders(launchInfo.providers)
+                guestApplication?.let { app ->
+                    guestApps[guestPkg] = app
+                    try {
+                        app.onCreate()
+                        RenjanaLog.i(TAG, "Guest Application started: ${launchInfo.applicationClass}")
+                    } catch (e: Throwable) {
+                        RenjanaLog.w(TAG, "Guest Application.onCreate failed (non-fatal): ${e.message}")
+                    }
                 }
+            } else {
+                RenjanaLog.i(TAG, "Reusing guest Application for $guestPkg (same process)")
             }
+            virtualContext?.guestApplication = guestApplication
 
             val guestClass = virtualClassLoader!!.loadGuestClass(guestClassName)
             guestActivity = guestClass.getDeclaredConstructor().newInstance() as Activity
@@ -637,7 +660,8 @@ abstract class StubActivity : Activity() {
             }
 
             // Hook Activity.getApplication() via Pine to always return the guest Application
-            if (PineHookManager.isAvailable()) {
+            if (PineHookManager.isAvailable() && !appHookInstalled) {
+                appHookInstalled = true
                 try {
                     val getAppMethod = Activity::class.java.getDeclaredMethod("getApplication")
                     top.canyie.pine.Pine.hook(getAppMethod, object : top.canyie.pine.callback.MethodReplacement() {
@@ -921,15 +945,10 @@ override fun onDestroy() {
     virtualClassLoader = null
     super.onDestroy()
 
-    // Subprocess termination logic remains the same...
-    if (isFinishing) {
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            try {
-                RenjanaLog.i(TAG, "Cleanly terminating subprocess :p${getStubIndex()} (pid=${android.os.Process.myPid()})")
-                android.os.Process.killProcess(android.os.Process.myPid())
-            } catch (_: Throwable) {}
-        }, 300)
-    }
+    // Do NOT kill the process here. Every Activity of the instance now shares this
+    // process, so finishing one (e.g. Splash) would kill the others mid-launch.
+    // Teardown belongs to explicit instance stop (ACTION_FINISH_GUEST /
+    // InstanceLifecycleService), not to an individual Activity finishing.
 }
 
     private fun reportStateToService(action: String) {
