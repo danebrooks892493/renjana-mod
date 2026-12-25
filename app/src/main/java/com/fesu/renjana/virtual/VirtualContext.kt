@@ -329,20 +329,45 @@ class VirtualContext(
         return canonical
     }
 
-    private fun ensureDir(dir: File?) {
+        private fun ensureDir(dir: File?) {
         if (dir == null) return
+        
+        // If it already exists and is a directory, we're good
         if (dir.exists()) {
             if (!dir.isDirectory) {
                 RenjanaLog.e(TAG, "Path exists but is not a directory: ${dir.absolutePath}")
             }
             return
         }
+        
+        // SAFETY CHECK: Prevent attempting to create the host app's root data directory.
+        // We use canonical paths to safely handle Android symlinks (e.g., /data/data/ -> /data/user/0/)
+        val hostDataDirCanonical = try {
+            baseContext.dataDir.canonicalPath
+        } catch (e: Exception) {
+            baseContext.dataDir.absolutePath
+        }
+        val dirCanonical = try {
+            dir.canonicalPath
+        } catch (e: Exception) {
+            dir.absolutePath
+        }
+        
+        if (dirCanonical == hostDataDirCanonical) {
+            // The host root directory should already exist. If it doesn't, we can't create it anyway.
+            // Skipping this prevents permission/symlink errors from breaking guest directory creation.
+            RenjanaLog.w(TAG, "Host data directory inaccessible or missing (skipping): ${dir.absolutePath}")
+            return
+        }
+
+        // Recursively ensure parent directories exist
         val parent = dir.parentFile
         if (parent != null && !parent.exists()) {
             ensureDir(parent)
         }
+        
+        // Attempt to create the directory
         if (!dir.mkdirs() && !dir.exists()) {
             RenjanaLog.e(TAG, "CRITICAL: Could not create virtual directory: ${dir.absolutePath}")
         }
     }
-}
