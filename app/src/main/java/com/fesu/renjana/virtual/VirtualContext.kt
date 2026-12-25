@@ -61,6 +61,16 @@ class VirtualContext(
      * config, etc.) then dies with `Resources$NotFoundException`.
      */
     var guestResources: android.content.res.Resources? = null
+    /**
+     * The guest APK's [ClassLoader]. Returned by [getClassLoader] once set, so
+     * every LayoutInflater / view factory built from this context resolves view
+     * classes through the GUEST dex instead of the host one. The guest loader's
+     * parent is the host loader, so host/framework classes still resolve.
+     * Without this, the guest's own view classes (e.g.
+     * com.google.android.material.theme.MaterialComponentsViewInflater) throw
+     * ClassNotFoundException during onCreate/onStop inflation.
+     */
+    var guestClassLoader: ClassLoader? = null
 
     companion object {
         private const val TAG = "VirtualCtx"
@@ -279,6 +289,24 @@ class VirtualContext(
     override fun getAssets(): android.content.res.AssetManager {
         guestResources?.let { return it.assets }
         return super.getAssets()
+    }
+
+    override fun getClassLoader(): ClassLoader {
+        guestClassLoader?.let { return it }
+        return super.getClassLoader()
+    }
+
+    /**
+     * Re-wrap this context onto a fresh, live base.
+     *
+     * The container caches one VirtualContext per instance and reuses it across
+     * launches. The first launch roots it on that launch's StubActivity, which is
+     * destroyed afterwards — leaving every later launch (and every guest SDK that
+     * registers receivers lazily, e.g. Cronet) bound to a DEAD Activity context.
+     * Call this from StubActivity.onCreate with the current stub as the new base.
+     */
+    fun rebase(newBase: Context) {
+        attachBaseContext(newBase)
     }
 
     // ── Receiver Tracking (Fix for Leaked IntentReceivers) ─────────────────

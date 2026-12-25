@@ -117,6 +117,7 @@ abstract class StubActivity : Activity() {
     private var guestClassName: String = ""
     private var instanceId: String = ""
     private var guestPackageName: String = ""
+    private var guestAppName: String = ""
 
     /** The guest's own Application, constructed and run by this stub process. */
     private var guestApplication: Application? = null
@@ -212,6 +213,7 @@ abstract class StubActivity : Activity() {
             ActivityStubManager.getCachedInstance(instanceId)?.packageName.orEmpty()
         }
         val appName = intent.getStringExtra(EXTRA_APP_NAME).orEmpty()
+        guestAppName = appName
         val accountId = intent.getStringExtra(EXTRA_ACCOUNT_ID)
         val enableGms = intent.getBooleanExtra(EXTRA_ENABLE_GMS, false)
         val enableFingerprint = intent.getBooleanExtra(EXTRA_ENABLE_FINGERPRINT, true)
@@ -253,6 +255,14 @@ abstract class StubActivity : Activity() {
             virtualContext = guestContexts.getOrPut(instanceId) {
                 VirtualContext(this, effectiveDataPath, resolvedPackageName)
             }
+            // The cached VirtualContext is keyed by instanceId and may be rooted on a
+            // PREVIOUS launch's stub activity — destroyed since. Re-base it onto the
+            // live stub so receivers/SDKs registering now bind to a live context.
+            // Without this, Cronet/GMS registrations land on a dying Activity and
+            // throw "has leaked IntentReceiver … originally registered here" at close.
+            try {
+                virtualContext?.rebase(this)
+            } catch (_: Throwable) {}
 
             // 2. Isolated classloader for the guest APK (base + splits)
             val optimizedDir = java.io.File(effectiveDataPath, "dex_opt").apply { mkdirs() }
@@ -275,8 +285,13 @@ abstract class StubActivity : Activity() {
 
             // Serve the guest's merged Resources through the VirtualContext — guest
             // Application/SDK init reads resource IDs (google_app_id etc.) and would
-            // hit the HOST AssetManager otherwise.
+            // hit the HOST AssetManager otherwise. Also serve the guest ClassLoader:
+            // without it, View inflation through the guest context resolves view
+            // classes via the HOST loader and the guest's own classes
+            // (MaterialComponentsViewInflater, custom views) throw CNFE/NPE in
+            // onCreate/onStop.
             try {
+                virtualContext?.guestClassLoader = virtualClassLoader
                 virtualContext?.guestResources = virtualClassLoader!!.getResources(this)
             } catch (_: Throwable) {}
 
@@ -919,8 +934,10 @@ abstract class StubActivity : Activity() {
     }
 
     override fun onStop() {
-        try { onStopMethod?.invoke(guestActivity) } catch (e: Exception) {
-            RenjanaLog.w(TAG, "Guest onStop failed: ${e.message}")
+        try { onStopMethod?.invoke(guestActivity) } catch (e: Throwable) {
+            // Log the exception CLASS too — guests throw NPEs with a null message,
+            // which previously surfaced as an undiagnosable "failed: null".
+            RenjanaLog.w(TAG, "Guest onStop failed: ${e.javaClass.name}: ${e.message}")
         }
         hostStarted = false
         super.onStop()
@@ -985,6 +1002,7 @@ override fun onDestroy() {
                 // Per-app identity so the main process can maintain
                 // AppRuntimeRegistry accurately for multi-app instances.
                 if (guestPackageName.isNotBlank()) putExtra(EXTRA_PACKAGE_NAME, guestPackageName)
+                if (guestAppName.isNotBlank()) putExtra(EXTRA_APP_NAME, guestAppName)
                 putExtra(EXTRA_STUB_INDEX, getStubIndex())
             }
             startService(intent)

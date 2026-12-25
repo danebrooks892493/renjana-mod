@@ -88,6 +88,24 @@ object AppRuntimeRegistry {
     fun isInstanceRunning(instanceId: String): Boolean = appsForInstance(instanceId).isNotEmpty()
 
     /**
+     * True when [stubIndex] is the slot the app's registry entry currently points at.
+     *
+     * A guest app occupies several stub slots over its navigation (splash → main …).
+     * Each new stub re-registers the app with its own slot index on OPEN, so when an
+     * OLD stub (e.g. the splash) reports shutdown, its slot no longer matches the
+     * registered one — the app is still alive on the newer slot and must NOT be
+     * unregistered. InstanceLifecycleService uses this to decide.
+     */
+    fun isRegisteredOnStub(instanceId: String, packageName: String, stubIndex: Int): Boolean {
+        refresh()
+        return _runningApps.value.any {
+            it.instanceId == instanceId &&
+            it.packageName == packageName &&
+            it.stubIndex == stubIndex
+        }
+    }
+
+    /**
      * Drop entries whose guest process is no longer alive.
      *
      * All stubs share ONE :guest process, so process liveness cannot tell slots

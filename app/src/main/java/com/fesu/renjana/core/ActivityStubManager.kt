@@ -221,8 +221,13 @@ object ActivityStubManager {
         fun allocateStub(): Int? {
         reconcileWithRunningProcesses()
         // All stubs share ONE process (:guest), so process liveness cannot tell slots
-        // apart. The per-instance activity stacks are the source of truth.
-        val busy = instanceStacks.values.flatten().map { it.stubIndex }.toSet()
+        // apart. The source of truth is (a) the per-instance activity stacks and
+        // (b) slots occupied by LIVE StubActivity instances in THIS process
+        // (onStubOccupied/onStubReleased). (b) matters in the guest process, where
+        // stacks are empty but a live splash stub already owns its slot — the old
+        // code handed that same slot out again, so the redirected activity shared
+        // the splash's task/token and the guest's finish() killed both.
+        val busy = (instanceStacks.values.flatten().map { it.stubIndex } + occupiedStubs.keys).toSet()
         val index = (0 until TOTAL_STUBS).firstOrNull { it !in busy }
         if (index != null) {
             freeStubs.remove(index)
@@ -281,17 +286,20 @@ object ActivityStubManager {
             return
         }
 
-        val busy = instanceStacks.values.flatten().map { it.stubIndex }.toSet()
+        // Slots occupied by live StubActivity instances in this process are busy
+        // even without a stack entry yet. NEVER remove occupiedStubs here: in the
+        // guest process the stacks are empty and the old cleanup wiped the live
+        // splash stub's record right before allocating its slot a second time.
+        val busy = (instanceStacks.values.flatten().map { it.stubIndex } + occupiedStubs.keys).toSet()
         for (i in 0 until TOTAL_STUBS) {
             if (i in busy) {
                 freeStubs.remove(i)
             } else {
-                occupiedStubs.remove(i)
                 allocationTimes.remove(i)
                 if (!freeStubs.contains(i)) freeStubs.addLast(i)
             }
         }
-    }      
+    }
     /**
      * Check how many free stubs remain.
      */

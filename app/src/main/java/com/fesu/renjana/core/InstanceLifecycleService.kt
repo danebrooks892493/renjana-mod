@@ -85,20 +85,18 @@ class InstanceLifecycleService : Service() {
                     val pkg = intent.getStringExtra(StubActivity.EXTRA_PACKAGE_NAME)
                     val stubIndex = intent.getIntExtra(StubActivity.EXTRA_STUB_INDEX, -1)
                     if (!pkg.isNullOrBlank() && stubIndex >= 0) {
-                        scope.launch {
-                            try {
-                                val app = RenjanaApplication.get().database.instanceAppDao()
-                                    .getApp(instanceId, pkg)
-                                AppRuntimeRegistry.register(
-                                    instanceId = instanceId,
-                                    packageName = pkg,
-                                    appName = app?.appName ?: pkg,
-                                    stubIndex = stubIndex
-                                )
-                            } catch (e: Exception) {
-                                RenjanaLog.w(TAG, "Per-app register failed: ${e.message}")
-                            }
-                        }
+                        // Synchronous register — the per-app identity must be in the
+                        // registry BEFORE the old stub's ACTION_STOP_INSTANCE arrives,
+                        // otherwise a finishing splash can unregister an app that just
+                        // navigated to a newer stub. appName comes from the stub
+                        // intent; the DB lookup is only a fallback for display names.
+                        val appName = intent.getStringExtra(StubActivity.EXTRA_APP_NAME)
+                        AppRuntimeRegistry.register(
+                            instanceId = instanceId,
+                            packageName = pkg,
+                            appName = appName ?: pkg,
+                            stubIndex = stubIndex
+                        )
                     }
                 } else {
                     startForeground(NOTIFICATION_ID, notifManager.createForegroundNotification())
@@ -112,8 +110,21 @@ class InstanceLifecycleService : Service() {
                     ActivityStubManager.releaseStubFromMain(instanceId, stubIndex)
                 }
                 if (instanceId != null && !pkg.isNullOrBlank()) {
-                    // A single app's stub reported shutdown
-                    AppRuntimeRegistry.unregister(instanceId, pkg)
+                    // A single app's stub reported shutdown. Only drop the app when
+                    // THIS stub is still the registered one: a guest app navigates
+                    // across several stubs (splash → main …) and the newest stub
+                    // re-registers with a different slot index. Finishing the splash
+                    // (a normal app flow!) must not close the whole app.
+                    val appStillOnNewerStub = stubIndex >= 0 &&
+                        !AppRuntimeRegistry.isRegisteredOnStub(instanceId, pkg, stubIndex)
+                    if (!appStillOnNewerStub) {
+                        AppRuntimeRegistry.unregister(instanceId, pkg)
+                    } else {
+                        RenjanaLog.i(
+                            TAG,
+                            "Stub #$stubIndex finished but app $pkg moved to a newer stub — keeping it registered"
+                        )
+                    }
                     if (!AppRuntimeRegistry.isInstanceRunning(instanceId)) {
                         onInstanceDestroyed(instanceId)
                     }
