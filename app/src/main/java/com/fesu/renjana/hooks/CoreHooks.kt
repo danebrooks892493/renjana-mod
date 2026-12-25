@@ -40,6 +40,13 @@ object CoreHooks {
     private val isInsideFileHook = ThreadLocal.withInitial { false }
 
     /**
+     * Set while the container itself touches its OWN storage (VirtualContext.ensureDir).
+     * AntiDetection must not cloak these paths, otherwise File.exists() lies about the
+     * sandbox and every mkdirs() looks like it failed.
+     */
+    val isContainerFileIo = ThreadLocal.withInitial { false }
+
+    /**
      * Update an existing File object through the Xposed helper instead of direct
      * private-field reflection. Hidden API access is granted during app startup.
      */
@@ -1428,6 +1435,21 @@ object CoreHooks {
                 param.args[intentIndex] = proxyIntent
                 
                 RenjanaLog.v(TAG, "Routed PendingIntent through proxy for instance $instanceId")
+
+                // AMS derives the CALLING PACKAGE from the Context argument, not the Intent.
+                // Swapping only the Intent still throws "not allowed to send as package <guest>".
+                val hostContext = com.fesu.renjana.RenjanaApplication.get()
+                for (i in param.args.indices) {
+                    if (param.args[i] is android.content.Context) param.args[i] = hostContext
+                }
+
+                // getActivity() must resolve to an Activity; getBroadcast() to a Receiver.
+                val piMethod = param.method.name
+                if (piMethod == "getActivity" || piMethod == "getActivities") {
+                    proxyIntent.setClassName(CONTAINER_PACKAGE, "$CONTAINER_PACKAGE.core.InstanceLaunchActivity")
+                } else {
+                    proxyIntent.setClassName(CONTAINER_PACKAGE, "$CONTAINER_PACKAGE.core.PendingIntentProxyReceiver")
+                }
             } catch (e: Exception) {
                 RenjanaLog.e(TAG, "Error in PendingIntent hook: ${e.message}")
             }

@@ -31,6 +31,10 @@ object AntiDetection {
     /** Container-internal paths that must be hidden from guest apps */
     private val containerPaths = mutableSetOf<String>()
 
+    /** Guest's OWN sandbox root for the active instance - must stay visible to it. */
+    @Volatile private var allowedSandboxPath: String? = null
+    @Volatile private var allowedSandboxCanonicalPath: String? = null
+
     /** Known hook framework package names to filter from package lists */
     private val hookFrameworkPackages = setOf(
         "de.robv.android.xposed.installer",
@@ -82,6 +86,14 @@ object AntiDetection {
         containerPaths.add(dataPath)
         containerPaths.add("/data/data/com.fesu.renjana")
         containerPaths.add("/data/user/0/com.fesu.renjana")
+
+        // Exempt this instance's sandbox and its ancestor chain from cloaking.
+        allowedSandboxPath = dataPath
+        allowedSandboxCanonicalPath = try {
+            File(dataPath).canonicalPath
+        } catch (_: Throwable) {
+            dataPath
+        }
 
         // Add instance-specific paths
         val instanceDir = File(dataPath)

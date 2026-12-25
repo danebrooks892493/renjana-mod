@@ -184,7 +184,9 @@ object PineHookManager {
 
             try {
                 // ── Register package state ──
-                val appDataPath = "$dataPath/$packageName"
+                // StubActivity already passes .../instances/<id>/packages/<pkg>. Appending the
+                // package again registered a bogus path, so the sandbox exemption never matched.
+                val appDataPath = if (dataPath.endsWith("/$packageName")) dataPath else "$dataPath/$packageName"
                 java.io.File(appDataPath).apply {
                     listOf("files", "databases", "shared_prefs", "cache", "code_cache", "dex_opt")
                         .forEach { java.io.File(this, it).mkdirs() }
