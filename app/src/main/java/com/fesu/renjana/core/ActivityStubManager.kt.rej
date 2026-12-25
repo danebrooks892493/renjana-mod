@@ -1,0 +1,70 @@
+diff a/app/src/main/java/com/fesu/renjana/core/ActivityStubManager.kt b/app/src/main/java/com/fesu/renjana/core/ActivityStubManager.kt	(rejected hunks)
+@@ -205,10 +205,30 @@
+     fun allocateStub(): Int? {
+         reconcileWithRunningProcesses()
+-        val index = freeStubs.pollFirst()
++        // All stubs now share ONE process (:guest), so process liveness can no longer
++        // tell slots apart. The per-instance activity stacks are the source of truth:
++        // a slot is busy while any stack still references it.
++        val busy = instanceStacks.values.flatten().map { it.stubIndex }.toSet()
++        val index = (0 until TOTAL_STUBS).firstOrNull { it !in busy }
+         if (index != null) {
++            freeStubs.remove(index)
+             allocationTimes[index] = System.currentTimeMillis()
+-            RenjanaLog.d(TAG, "Allocated stub #$index (${freeStubs.size} remaining)")
++            RenjanaLog.d(TAG, "Allocated stub #$index (${TOTAL_STUBS - busy.size - 1} remaining)")
+         }
+         return index
+     }
++
++    /**
++     * Release a slot from the MAIN process. onStubReleased() runs in the guest process,
++     * so its stack edits never reach the allocator here. Call this from
++     * InstanceLifecycleService when ACTION_STOP_INSTANCE arrives carrying EXTRA_STUB_INDEX.
++     */
++    fun releaseStubFromMain(instanceId: String, stubIndex: Int) {
++        if (stubIndex < 0 || stubIndex >= TOTAL_STUBS) return
++        occupiedStubs.remove(stubIndex)
++        allocationTimes.remove(stubIndex)
++        removeFromStack(instanceId, stubIndex)
++        clearRequestCodes(instanceId, stubIndex)
++        if (!freeStubs.contains(stubIndex)) freeStubs.addLast(stubIndex)
++        RenjanaLog.d(TAG, "Stub #$stubIndex released from main process (instance=$instanceId)")
++    }
+@@ -239,19 +259,20 @@
+         val runningProcessNames = runningProcesses.map { it.processName }.toSet()
+-        val now = System.currentTimeMillis()
++        // Every stub lives in :guest now. If that process is gone, nothing is occupied.
++        if (runningProcessNames.none { it.endsWith(":guest") }) {
++            occupiedStubs.clear()
++            instanceStacks.clear()
++            allocationTimes.clear()
++            freeStubs.clear()
++            for (i in 0 until TOTAL_STUBS) freeStubs.addLast(i)
++            return
++        }
++
++        val busy = instanceStacks.values.flatten().map { it.stubIndex }.toSet()
+         for (i in 0 until TOTAL_STUBS) {
+-            val suffix = ":p$i"
+-            val running = runningProcessNames.any { it.endsWith(suffix) }
+-            if (running) {
++            if (i in busy) {
+                 freeStubs.remove(i)
+-                occupiedStubs.putIfAbsent(i, StubRecord("(running)", "(unknown)", i))
+             } else {
+-                val allocatedAt = allocationTimes[i]
+-                val withinGrace = allocatedAt != null && now - allocatedAt < ALLOCATION_GRACE_MS
+-                if (!withinGrace) {
+-                    occupiedStubs.remove(i)
+-                    allocationTimes.remove(i)
+-                    if (!freeStubs.contains(i)) {
+-                        freeStubs.addLast(i)
+-                    }
+-                }
++                occupiedStubs.remove(i)
++                allocationTimes.remove(i)
++                if (!freeStubs.contains(i)) freeStubs.addLast(i)
+             }
+         }
+     }

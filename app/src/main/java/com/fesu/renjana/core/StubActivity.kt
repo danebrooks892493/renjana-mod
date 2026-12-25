@@ -659,6 +659,26 @@ abstract class StubActivity : Activity() {
                 curClass = curClass.superclass
             }
 
+            // The injected mWindow is the STUB's PhoneWindow, so its LayoutInflater still
+            // resolves view classes through the HOST ClassLoader. That makes the guest's
+            // MaterialComponentsViewInflater unfindable and kills onStop/onCreate inflates.
+            try {
+                val inflater = window.layoutInflater
+                val ctxField = android.view.LayoutInflater::class.java.getDeclaredField("mContext")
+                ctxField.isAccessible = true
+                ctxField.set(inflater, virtualContext ?: this)
+                for (fname in listOf("mFactory", "mFactory2", "mPrivateFactory")) {
+                    try {
+                        val f = android.view.LayoutInflater::class.java.getDeclaredField(fname)
+                        f.isAccessible = true
+                        f.set(inflater, null)
+                    } catch (_: Throwable) {}
+                }
+                RenjanaLog.i(TAG, "Window LayoutInflater rebound to guest context")
+            } catch (e: Throwable) {
+                RenjanaLog.w(TAG, "LayoutInflater rebind failed: ${e.message}")
+            }
+
             // Hook Activity.getApplication() via Pine to always return the guest Application
             if (PineHookManager.isAvailable() && !appHookInstalled) {
                 appHookInstalled = true
