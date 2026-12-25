@@ -271,26 +271,27 @@ object ActivityStubManager {
         } catch (_: Throwable) { null } ?: return
 
         val now = System.currentTimeMillis()
+                // Every stub lives in :guest now. If that process is gone, nothing is occupied.
+        if (runningProcessNames.none { it.endsWith(":guest") }) {
+            occupiedStubs.clear()
+            instanceStacks.clear()
+            allocationTimes.clear()
+            freeStubs.clear()
+            for (i in 0 until TOTAL_STUBS) freeStubs.addLast(i)
+            return
+        }
+
+        val busy = instanceStacks.values.flatten().map { it.stubIndex }.toSet()
         for (i in 0 until TOTAL_STUBS) {
-            val suffix = ":p$i"
-            val running = runningProcessNames.any { it.endsWith(suffix) }
-            if (running) {
+            if (i in busy) {
                 freeStubs.remove(i)
-                occupiedStubs.putIfAbsent(i, StubRecord("(running)", "(unknown)", i))
             } else {
-                val allocatedAt = allocationTimes[i]
-                val withinGrace = allocatedAt != null && now - allocatedAt < ALLOCATION_GRACE_MS
-                if (!withinGrace) {
-                    occupiedStubs.remove(i)
-                    allocationTimes.remove(i)
-                    if (!freeStubs.contains(i)) {
-                        freeStubs.addLast(i)
-                    }
-                }
+                occupiedStubs.remove(i)
+                allocationTimes.remove(i)
+                if (!freeStubs.contains(i)) freeStubs.addLast(i)
             }
         }
-    }
-
+        
     /**
      * Check how many free stubs remain.
      */
