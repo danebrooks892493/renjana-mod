@@ -81,6 +81,9 @@ class VirtualContext(
 
     private val trackedReceivers = mutableListOf<android.content.BroadcastReceiver>()
 
+    /** Registrations arrive from binder/worker threads (GMS Dynamite, Cronet), so guard the list. */
+    private val receiversLock = Any()
+
     init {
         // Ensure the root data dir exists; sub-dirs are created lazily by their getters,
         // mirroring how a real Context guarantees its dirs on first access.
@@ -278,19 +281,45 @@ class VirtualContext(
         return super.getAssets()
     }
 
-        // ── Receiver Tracking (Fix for Leaked IntentReceivers) ─────────────────
+    // ── Receiver Tracking (Fix for Leaked IntentReceivers) ─────────────────
+    //
+    // ALL Context.registerReceiver overloads are overridden: guest code picks
+    // the variant at will (GMS uses the 2-arg one, Cronet the flags one, some
+    // SDKs the permission+scheduler one) and any un-overridden overload would
+    // silently bypass tracking and re-introduce the leak.
     override fun registerReceiver(receiver: android.content.BroadcastReceiver?, filter: android.content.IntentFilter?): android.content.Intent? {
-        receiver?.let { trackedReceivers.add(it) }
+        receiver?.let { synchronized(receiversLock) { trackedReceivers.add(it) } }
         return super.registerReceiver(receiver, filter)
     }
 
     override fun registerReceiver(receiver: android.content.BroadcastReceiver?, filter: android.content.IntentFilter?, flags: Int): android.content.Intent? {
-        receiver?.let { trackedReceivers.add(it) }
+        receiver?.let { synchronized(receiversLock) { trackedReceivers.add(it) } }
         return super.registerReceiver(receiver, filter, flags)
     }
 
+    override fun registerReceiver(
+        receiver: android.content.BroadcastReceiver?,
+        filter: android.content.IntentFilter?,
+        broadcastPermission: String?,
+        scheduler: android.os.Handler?
+    ): android.content.Intent? {
+        receiver?.let { synchronized(receiversLock) { trackedReceivers.add(it) } }
+        return super.registerReceiver(receiver, filter, broadcastPermission, scheduler)
+    }
+
+    override fun registerReceiver(
+        receiver: android.content.BroadcastReceiver?,
+        filter: android.content.IntentFilter?,
+        broadcastPermission: String?,
+        scheduler: android.os.Handler?,
+        flags: Int
+    ): android.content.Intent? {
+        receiver?.let { synchronized(receiversLock) { trackedReceivers.add(it) } }
+        return super.registerReceiver(receiver, filter, broadcastPermission, scheduler, flags)
+    }
+
     override fun unregisterReceiver(receiver: android.content.BroadcastReceiver?) {
-        receiver?.let { trackedReceivers.remove(it) }
+        receiver?.let { synchronized(receiversLock) { trackedReceivers.remove(it) } }
         try {
             super.unregisterReceiver(receiver)
         } catch (e: IllegalArgumentException) {
@@ -298,11 +327,24 @@ class VirtualContext(
         }
     }
 
+    /**
+     * Force-unregister every receiver registered through this context.
+     * Called from StubActivity.onDestroy — once BEFORE the guest's own onDestroy
+     * (so teardown-order crashes can't orphan receivers) and once AFTER it, since
+     * guest SDKs may register again while tearing themselves down.
+     */
     fun cleanupAllReceivers() {
-        val receiversToClean = trackedReceivers.toList()
-        trackedReceivers.clear()
+        val receiversToClean = synchronized(receiversLock) {
+            val snapshot = trackedReceivers.toList()
+            trackedReceivers.clear()
+            snapshot
+        }
         for (receiver in receiversToClean) {
-            try { super.unregisterReceiver(receiver) } catch (e: IllegalArgumentException) { /* Ignore */ }
+            try {
+                super.unregisterReceiver(receiver)
+            } catch (e: IllegalArgumentException) {
+                // Already unregistered by the guest app — nothing to do.
+            }
         }
     }
     // ── helpers ──────────────────────────────────────────────────────────────

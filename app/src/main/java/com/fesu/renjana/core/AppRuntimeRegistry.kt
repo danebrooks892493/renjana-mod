@@ -10,13 +10,15 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Tracks which (instance, app) pairs are currently RUNNING inside stub processes.
+ * Tracks which (instance, app) pairs are currently RUNNING inside the guest process.
  *
  * The old model tracked one boolean per instance — wrong the moment an instance
- * hosts multiple apps. An app is "running" exactly while its stub process
- * (:p0-:p9) is alive, so this registry also RECONCILES against the OS process
- * list on every read: apps whose process died (guest crash, system reclaim)
- * disappear from the UI without anyone telling us.
+ * hosts multiple apps. Every stub (StubActivity_0..9) now lives in ONE shared
+ * :guest process, so this registry RECONCILES against the OS process list on
+ * every read at PROCESS granularity: when :guest dies (guest crash, system
+ * reclaim), its apps disappear from the UI without anyone telling us. Per-app
+ * removal is explicit — unregister()/unregisterInstance() from
+ * InstanceLifecycleService and StubActivity teardown.
  *
  * Registration points:
  * - InstanceLauncher (main process) right after startActivity succeeds.
@@ -25,6 +27,14 @@ import kotlinx.coroutines.flow.asStateFlow
 object AppRuntimeRegistry {
 
     private const val TAG = "AppRuntime"
+
+    /**
+     * A freshly registered app is not reaped for at least this long even when
+     * :guest is missing from the process list — a spawning process is briefly
+     * invisible to ActivityManager, and reaping it would phantom-kill a healthy
+     * guest (mirrors ActivityStubManager.ALLOCATION_GRACE_MS).
+     */
+    private const val SPAWN_GRACE_MS = 10_000L
 
     data class RunningApp(
         val instanceId: String,
@@ -78,8 +88,17 @@ object AppRuntimeRegistry {
     fun isInstanceRunning(instanceId: String): Boolean = appsForInstance(instanceId).isNotEmpty()
 
     /**
-     * Drop entries whose stub process is no longer alive. The stub slot index maps
-     * 1:1 to a process name (:p0-:p9) — same trick ActivityStubManager uses.
+     * Drop entries whose guest process is no longer alive.
+     *
+     * All stubs share ONE :guest process, so process liveness cannot tell slots
+     * apart (the old per-slot ":p${stubIndex}" matching NEVER matched and reaped
+     * healthy apps milliseconds after registration). Reconcile at process
+     * granularity instead, the same way ActivityStubManager does:
+     * - :guest alive → keep every entry; per-app stop is signaled explicitly via
+     *   unregister()/unregisterInstance() from InstanceLifecycleService.
+     * - :guest gone  → reap entries, but never those registered within
+     *   [SPAWN_GRACE_MS] (a spawning process is briefly invisible to
+     *   ActivityManager — reaping it would kill a healthy launch on paper).
      */
     fun refresh() {
         val current = _runningApps.value
@@ -96,10 +115,16 @@ object AppRuntimeRegistry {
             lastRefreshAt = System.currentTimeMillis()
             return
         }
-        val surviving = current.filter { running -> alive.any { it.endsWith(":p${running.stubIndex}") } }
+        val guestProcessAlive = alive.any { it.endsWith(":guest") }
+        val surviving: Set<RunningApp> = if (guestProcessAlive) {
+            current
+        } else {
+            val now = System.currentTimeMillis()
+            current.filter { now - it.startedAt < SPAWN_GRACE_MS }.toSet()
+        }
         if (surviving.size != current.size) {
-            val dead = current - surviving.toSet()
-            _runningApps.value = surviving.toSet()
+            val dead = current - surviving
+            _runningApps.value = surviving
             dead.forEach { RenjanaLog.i(TAG, "Reaped dead app ${it.appName} (stub=${it.stubIndex})") }
         }
         lastRefreshAt = System.currentTimeMillis()

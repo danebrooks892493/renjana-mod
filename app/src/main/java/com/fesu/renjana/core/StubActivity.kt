@@ -950,6 +950,17 @@ override fun onDestroy() {
     } catch (e: Exception) {
         RenjanaLog.w(TAG, "Guest onDestroy failed: ${e.message}")
     }
+
+    // Second pass: guest SDKs can register MORE receivers while tearing themselves
+    // down inside their own onDestroy (GMS Dynamite / Cronet do). Without this
+    // final sweep those late registrations would leak the StubActivity context
+    // (IntentReceiverLeaked on every guest close).
+    try {
+        (baseContext as? VirtualContext)?.cleanupAllReceivers()
+        virtualContext?.cleanupAllReceivers()
+    } catch (e: Exception) {
+        RenjanaLog.w(TAG, "Receiver cleanup (post-destroy) failed: ${e.message}")
+    }
     
     vpnWaitStatus = null
     ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)

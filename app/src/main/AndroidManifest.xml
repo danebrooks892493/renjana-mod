@@ -51,7 +51,9 @@
             android:process=":container"
             android:taskAffinity=":container" />
 
-        <!-- Stub Activities for isolated guest app instances in dedicated processes (:p0 - :p9) -->
+        <!-- Stub Activities for guest app instances. All stubs share ONE :guest
+             process so the guest Application/ClassLoader/statics survive activity
+             hops (Splash → Main) within an instance. -->
         <activity
             android:name=".core.StubActivity_0"
             android:exported="false"
