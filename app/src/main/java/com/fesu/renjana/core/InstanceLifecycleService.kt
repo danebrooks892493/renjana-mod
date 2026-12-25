@@ -72,25 +72,18 @@ class InstanceLifecycleService : Service() {
         startHealthCheck()
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-             InstanceNotificationManager.ACTION_STOP_INSTANCE -> {
+            InstanceNotificationManager.ACTION_OPEN_INSTANCE -> {
                 val instanceId = intent.getStringExtra(InstanceNotificationManager.EXTRA_INSTANCE_ID)
-                val pkg = intent.getStringExtra(StubActivity.EXTRA_PACKAGE_NAME)
-                val stubIndex = intent.getIntExtra(StubActivity.EXTRA_STUB_INDEX, -1)
-                if (instanceId != null && stubIndex >= 0) {
-                    ActivityStubManager.releaseStubFromMain(instanceId, stubIndex)
-                }
-                if (instanceId != null && !pkg.isNullOrBlank()) {
-                    // A single app's stub reported shutdown
-                    AppRuntimeRegistry.unregister(instanceId, pkg)
-                    if (!AppRuntimeRegistry.isInstanceRunning(instanceId)) {
-                        onInstanceDestroyed(instanceId)
-                    }
-                } else if (instanceId != null) {
-                    stopInstance(instanceId)
-                }
-            }
+                if (instanceId != null) {
+                    startForeground(NOTIFICATION_ID, notifManager.createForegroundNotification())
+                    registerInstance(instanceId)
+                    // Per-app registration from the reporting StubActivity — the
+                    // authoritative signal, covering apps started by GUEST navigation
+                    // (which the launcher never sees).
+                    val pkg = intent.getStringExtra(StubActivity.EXTRA_PACKAGE_NAME)
+                    val stubIndex = intent.getIntExtra(StubActivity.EXTRA_STUB_INDEX, -1)
                     if (!pkg.isNullOrBlank() && stubIndex >= 0) {
                         scope.launch {
                             try {
@@ -114,6 +107,10 @@ class InstanceLifecycleService : Service() {
             InstanceNotificationManager.ACTION_STOP_INSTANCE -> {
                 val instanceId = intent.getStringExtra(InstanceNotificationManager.EXTRA_INSTANCE_ID)
                 val pkg = intent.getStringExtra(StubActivity.EXTRA_PACKAGE_NAME)
+                val stubIndex = intent.getIntExtra(StubActivity.EXTRA_STUB_INDEX, -1)
+                if (instanceId != null && stubIndex >= 0) {
+                    ActivityStubManager.releaseStubFromMain(instanceId, stubIndex)
+                }
                 if (instanceId != null && !pkg.isNullOrBlank()) {
                     // A single app's stub reported shutdown
                     AppRuntimeRegistry.unregister(instanceId, pkg)
