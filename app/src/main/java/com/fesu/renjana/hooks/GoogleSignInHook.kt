@@ -595,7 +595,7 @@ object GoogleSignInHook {
      * Original signature: GetCredentialResponse getCredential(Context, GetCredentialRequest)
      */
     private fun hookCredentialManager(classLoader: ClassLoader, instanceId: String): Boolean {
-        return try 
+        return try {
             try {
                 classLoader.loadClass("androidx.credentials.CredentialManager")
             } catch (e: ClassNotFoundException) {
