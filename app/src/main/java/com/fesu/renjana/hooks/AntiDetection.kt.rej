@@ -1,0 +1,8 @@
+diff a/app/src/main/java/com/fesu/renjana/hooks/AntiDetection.kt b/app/src/main/java/com/fesu/renjana/hooks/AntiDetection.kt	(rejected hunks)
+@@ -33,2 +33,6 @@
+     /** Container-internal paths that must be hidden from guest apps */
+     private val containerPaths = mutableSetOf<String>()
++
++    /** Kept for isSandboxStoragePath(); live exemption uses CoreHooks.packageDataPaths. */
++    @Volatile private var allowedSandboxPath: String? = null
++    @Volatile private var allowedSandboxCanonicalPath: String? = null

@@ -1,0 +1,7 @@
+diff a/app/src/main/java/com/fesu/renjana/hooks/PineHookManager.kt b/app/src/main/java/com/fesu/renjana/hooks/PineHookManager.kt	(rejected hunks)
+@@ -196,1 +196,4 @@
+-                val appDataPath = "$dataPath/$packageName"
++                // StubActivity already passes .../instances/<id>/packages/<pkg>.
++                // Appending the package again produced a bogus registered data path,
++                // which broke path rewriting and the sandbox exemption.
++                val appDataPath = if (dataPath.endsWith("/$packageName")) dataPath else "$dataPath/$packageName"

@@ -142,6 +142,19 @@ object AntiDetection {
         // container logs "CRITICAL: Could not create virtual directory" forever.
         if (isSandboxStoragePath(path)) return false
 
+        // The container's own storage setup must see the real filesystem.
+        if (CoreHooks.isContainerFileIo.get() == true) return false
+
+        // Never cloak the active guest's sandbox, its subtree, or its ancestor chain.
+        // Every legitimate path contains "com.fesu.renjana", so the rules below would
+        // otherwise hide the guest's own files/databases/shared_prefs from itself.
+        for (sandbox in CoreHooks.packageDataPaths.values) {
+            if (sandbox.isEmpty()) continue
+            if (path == sandbox || path.startsWith("$sandbox/") || sandbox.startsWith("$path/")) return false
+            val canonical = try { java.io.File(sandbox).canonicalPath } catch (_: Throwable) { sandbox }
+            if (path == canonical || path.startsWith("$canonical/") || canonical.startsWith("$path/")) return false
+        }
+
         // Hide container-internal paths
         for (containerPath in containerPaths) {
             if (path.startsWith(containerPath)) {

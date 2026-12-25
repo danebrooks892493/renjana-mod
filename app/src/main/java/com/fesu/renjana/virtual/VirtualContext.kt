@@ -329,7 +329,26 @@ class VirtualContext(
         return canonical
     }
 
-        private fun ensureDir(dir: File?) {
+    private fun ensureDir(dir: File?) {
+        if (dir == null) return
+        val prev = com.fesu.renjana.hooks.CoreHooks.isContainerFileIo.get()
+        com.fesu.renjana.hooks.CoreHooks.isContainerFileIo.set(true)
+        try {
+            if (dir.isDirectory) return
+            val parent = dir.parentFile
+            if (parent != null && !parent.isDirectory) ensureDir(parent)
+            if (!dir.mkdirs() && !dir.isDirectory) {
+                RenjanaLog.w(TAG, "Could not create virtual directory: ${dir.absolutePath}")
+            }
+        } catch (e: Throwable) {
+            RenjanaLog.w(TAG, "ensureDir failed for ${dir.absolutePath}: ${e.message}")
+        } finally {
+            com.fesu.renjana.hooks.CoreHooks.isContainerFileIo.set(prev)
+        }
+    }
+
+    @Suppress("unused")
+    private fun ensureDirLegacy(dir: File?) {
     if (dir == null) return
     if (dir.exists() && dir.isDirectory) return
     
