@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import com.fesu.renjana.hooks.CoreHooks
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -185,7 +186,7 @@ object VpnTimezoneMatcher {
     fun whenTimezoneReady(context: Context, callback: (String?) -> Unit) {
         val app = context.applicationContext
         if (!isEnabled(app)) {
-            RenjanaLog.d(TAG, "VPN timezone matching is disabled; launching guest without it")
+            RenjanaLog.i(TAG, "VPN timezone matching is disabled; launching guest without it")
             // Restore the device timezone if an earlier launch in this process had
             // locked it to a previous session's VPN timezone.
             TimeZone.setDefault(null)
@@ -355,7 +356,16 @@ object VpnTimezoneMatcher {
         File(context.filesDir, STATE_FILE_NAME).apply { parentFile?.mkdirs() }
 
     private fun readState(context: Context): State? {
-        return try {
+        val previous = CoreHooks.isContainerFileIo.get()
+        // The state file lives under /data/user/0/com.fesu.renjana/files, which
+        // AntiDetection cloaks as a container path in the guest (:guest/:p0-p9)
+        // process. Without marking this thread as container file IO, the
+        // File.exists()/File() anti-detection hooks make exists() return false
+        // here, every guest-side read sees "no state" and the guest silently
+        // falls back to the device timezone (and the TimeZone.getDefault() spoof
+        // hook, which also calls resolvedTimeZoneId(), stays a no-op).
+        CoreHooks.isContainerFileIo.set(true)
+        try {
             val file = stateFile(context)
             if (!file.exists()) return null
             val json = JSONObject(file.readText())
@@ -367,12 +377,19 @@ object VpnTimezoneMatcher {
         } catch (e: Exception) {
             RenjanaLog.w(TAG, "Could not read VPN timezone state: ${e.message}")
             null
+        } finally {
+            CoreHooks.isContainerFileIo.set(previous)
         }
     }
 
     /** Writes the state atomically (temp file + rename) so guest processes never see a partial write. */
     private fun writeState(context: Context, epoch: Long, enabled: Boolean, timezoneId: String?): Boolean {
-        return try {
+        val previous = CoreHooks.isContainerFileIo.get()
+        // Same cloak concern as readState(): the temp file + rename dance must
+        // not be redirected/hidden by the anti-detection File hooks when this
+        // runs inside a guest process.
+        CoreHooks.isContainerFileIo.set(true)
+        try {
             val target = stateFile(context)
             val temp = File(target.parentFile, "${target.name}.tmp")
             val json = JSONObject()
@@ -389,6 +406,8 @@ object VpnTimezoneMatcher {
         } catch (e: Exception) {
             RenjanaLog.e(TAG, "Could not write VPN timezone state: ${e.message}")
             false
+        } finally {
+            CoreHooks.isContainerFileIo.set(previous)
         }
     }
 
