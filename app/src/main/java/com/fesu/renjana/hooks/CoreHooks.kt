@@ -1392,37 +1392,48 @@ object CoreHooks {
      * Hook PendingIntent creation to bypass UID mismatch SecurityException.
      */
     fun createPendingIntentHook(): XC_MethodHook {
-        return object : XC_MethodHook() {
-            override fun beforeHookedMethod(param: MethodHookParam) {
-                try {
-                    val context = param.args.firstOrNull { it is android.content.Context } as? android.content.Context ?: return
-                    val instanceId = getCurrentInstanceId(param.method.declaringClass?.classLoader) ?: return
-                    val packageName = context.packageName
-                    if (packageName == "com.fesu.renjana") return
+    return object : XC_MethodHook() {
+        override fun beforeHookedMethod(param: MethodHookParam) {
+            try {
+                // Find the Context argument (usually first)
+                val context = param.args.firstOrNull { it is android.content.Context } as? android.content.Context ?: return
+                val instanceId = getCurrentInstanceId(param.method.declaringClass?.classLoader) ?: return
+                val packageName = context.packageName
+                
+                // Don't hook our own package
+                if (packageName == "com.fesu.renjana") return
 
-                    val originalIntent = param.args.firstOrNull { it is android.content.Intent } as? android.content.Intent ?: return
-                    
-                    val proxyIntent = android.content.Intent("com.fesu.renjana.ACTION_PROXY_PENDING_INTENT").apply {
-                        setPackage("com.fesu.renjana")
-                        putExtra("RENJANA_INSTANCE_ID", instanceId)
-                        putExtra("RENJANA_ORIGINAL_INTENT", originalIntent)
+                // Find the Intent argument - it's typically at index 2 for getBroadcast/getActivity
+                // Signature: getBroadcast(Context, int, Intent, int) or getActivity(Context, int, Intent, int)
+                var intentIndex = -1
+                for (i in param.args.indices) {
+                    if (param.args[i] is android.content.Intent) {
+                        intentIndex = i
+                        break
                     }
-                    
-                    for (i in param.args.indices) {
-                        if (param.args[i] is android.content.Intent) {
-                            param.args[i] = proxyIntent
-                            break
-                        }
-                    }
-                    
-                    RenjanaLog.v(TAG, "Routed PendingIntent through proxy for instance $instanceId")
-                } catch (e: Exception) {
-                    RenjanaLog.e(TAG, "Error in PendingIntent hook: ${e.message}")
                 }
+                
+                if (intentIndex == -1) return
+                
+                val originalIntent = param.args[intentIndex] as android.content.Intent
+                
+                // Create proxy intent
+                val proxyIntent = android.content.Intent("com.fesu.renjana.ACTION_PROXY_PENDING_INTENT").apply {
+                    setPackage("com.fesu.renjana")
+                    putExtra("RENJANA_INSTANCE_ID", instanceId)
+                    putExtra("RENJANA_ORIGINAL_INTENT", originalIntent)
+                }
+                
+                // Replace the intent in the arguments
+                param.args[intentIndex] = proxyIntent
+                
+                RenjanaLog.v(TAG, "Routed PendingIntent through proxy for instance $instanceId")
+            } catch (e: Exception) {
+                RenjanaLog.e(TAG, "Error in PendingIntent hook: ${e.message}")
             }
         }
     }
-
+}
     /**
      * Hook TimeZone.getDefault() to return the VPN-matched timezone.
      */
