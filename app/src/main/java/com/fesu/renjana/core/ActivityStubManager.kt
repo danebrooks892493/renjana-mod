@@ -291,7 +291,7 @@ object ActivityStubManager {
                 if (!freeStubs.contains(i)) freeStubs.addLast(i)
             }
         }
-        
+    }      
     /**
      * Check how many free stubs remain.
      */
