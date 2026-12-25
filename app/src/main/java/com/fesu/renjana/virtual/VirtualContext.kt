@@ -371,3 +371,4 @@ class VirtualContext(
             RenjanaLog.e(TAG, "CRITICAL: Could not create virtual directory: ${dir.absolutePath}")
         }
     }
+}
