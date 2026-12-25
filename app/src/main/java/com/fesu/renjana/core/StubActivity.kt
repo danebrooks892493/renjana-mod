@@ -905,6 +905,10 @@ abstract class StubActivity : Activity() {
         // Release this stub back to the pool
         ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)
         reportStateToService(InstanceNotificationManager.ACTION_STOP_INSTANCE)
+        
+        // FIX: Clean up leaked receivers from guest SDKs (Ads, Firebase, Cronet)
+        (baseContext as? VirtualContext)?.cleanupAllReceivers()
+        
         guestActivity = null
         virtualClassLoader = null
         super.onDestroy()
