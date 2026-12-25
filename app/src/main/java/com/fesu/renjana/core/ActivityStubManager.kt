@@ -218,14 +218,32 @@ object ActivityStubManager {
     /**
      * Allocate a free stub index. Returns null if all stubs are occupied.
      */
-    fun allocateStub(): Int? {
+        fun allocateStub(): Int? {
         reconcileWithRunningProcesses()
-        val index = freeStubs.pollFirst()
+        // All stubs share ONE process (:guest), so process liveness cannot tell slots
+        // apart. The per-instance activity stacks are the source of truth.
+        val busy = instanceStacks.values.flatten().map { it.stubIndex }.toSet()
+        val index = (0 until TOTAL_STUBS).firstOrNull { it !in busy }
         if (index != null) {
+            freeStubs.remove(index)
             allocationTimes[index] = System.currentTimeMillis()
-            RenjanaLog.d(TAG, "Allocated stub #$index (${freeStubs.size} remaining)")
+            RenjanaLog.d(TAG, "Allocated stub #$index (${TOTAL_STUBS - busy.size - 1} remaining)")
         }
         return index
+    }
+
+    /**
+     * Release a slot from the MAIN process. onStubReleased() runs in the guest process,
+     * so its stack edits never reach the allocator here.
+     */
+    fun releaseStubFromMain(instanceId: String, stubIndex: Int) {
+        if (stubIndex < 0 || stubIndex >= TOTAL_STUBS) return
+        occupiedStubs.remove(stubIndex)
+        allocationTimes.remove(stubIndex)
+        removeFromStack(instanceId, stubIndex)
+        clearRequestCodes(instanceId, stubIndex)
+        if (!freeStubs.contains(stubIndex)) freeStubs.addLast(stubIndex)
+        RenjanaLog.d(TAG, "Stub #$stubIndex released from main process (instance=$instanceId)")
     }
 
     /**
