@@ -278,6 +278,33 @@ class VirtualContext(
         return super.getAssets()
     }
 
+        // ── Receiver Tracking (Fix for Leaked IntentReceivers) ─────────────────
+    override fun registerReceiver(receiver: android.content.BroadcastReceiver?, filter: android.content.IntentFilter?): android.content.Intent? {
+        receiver?.let { trackedReceivers.add(it) }
+        return super.registerReceiver(receiver, filter)
+    }
+
+    override fun registerReceiver(receiver: android.content.BroadcastReceiver?, filter: android.content.IntentFilter?, flags: Int): android.content.Intent? {
+        receiver?.let { trackedReceivers.add(it) }
+        return super.registerReceiver(receiver, filter, flags)
+    }
+
+    override fun unregisterReceiver(receiver: android.content.BroadcastReceiver?) {
+        receiver?.let { trackedReceivers.remove(it) }
+        try {
+            super.unregisterReceiver(receiver)
+        } catch (e: IllegalArgumentException) {
+            // Ignore if already unregistered by the guest app
+        }
+    }
+
+    fun cleanupAllReceivers() {
+        val receiversToClean = trackedReceivers.toList()
+        trackedReceivers.clear()
+        for (receiver in receiversToClean) {
+            try { super.unregisterReceiver(receiver) } catch (e: IllegalArgumentException) { /* Ignore */ }
+        }
+    }
     // ── helpers ──────────────────────────────────────────────────────────────
 
     /**
