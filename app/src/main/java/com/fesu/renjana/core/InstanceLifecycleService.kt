@@ -84,6 +84,9 @@ class InstanceLifecycleService : Service() {
                     // (which the launcher never sees).
                     val pkg = intent.getStringExtra(StubActivity.EXTRA_PACKAGE_NAME)
                     val stubIndex = intent.getIntExtra(StubActivity.EXTRA_STUB_INDEX, -1)
+                if (instanceId != null && stubIndex >= 0) {
+                    ActivityStubManager.releaseStubFromMain(instanceId, stubIndex)
+                }
                     if (!pkg.isNullOrBlank() && stubIndex >= 0) {
                         scope.launch {
                             try {
