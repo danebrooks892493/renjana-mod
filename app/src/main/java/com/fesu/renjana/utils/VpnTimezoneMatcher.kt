@@ -364,8 +364,8 @@ object VpnTimezoneMatcher {
         // here, every guest-side read sees "no state" and the guest silently
         // falls back to the device timezone (and the TimeZone.getDefault() spoof
         // hook, which also calls resolvedTimeZoneId(), stays a no-op).
-        CoreHooks.isContainerFileIo.set(true)
-        try {
+                CoreHooks.isContainerFileIo.set(true)
+        return try {
             val file = stateFile(context)
             if (!file.exists()) return null
             val json = JSONObject(file.readText())
@@ -377,6 +377,35 @@ object VpnTimezoneMatcher {
         } catch (e: Exception) {
             RenjanaLog.w(TAG, "Could not read VPN timezone state: ${e.message}")
             null
+        } finally {
+            CoreHooks.isContainerFileIo.set(previous)
+        }
+    }
+
+    /** Writes the state atomically (temp file + rename) so guest processes never see a partial write. */
+    private fun writeState(context: Context, epoch: Long, enabled: Boolean, timezoneId: String?): Boolean {
+        val previous = CoreHooks.isContainerFileIo.get()
+        // Same cloak concern as readState(): the temp file + rename dance must
+        // not be redirected/hidden by the anti-detection File hooks when this
+        // runs inside a guest process.
+        CoreHooks.isContainerFileIo.set(true)
+        return try {
+            val target = stateFile(context)
+            val temp = File(target.parentFile, "${target.name}.tmp")
+            val json = JSONObject()
+                .put("epoch", epoch)
+                .put("enabled", enabled)
+                .put("timezoneId", timezoneId ?: JSONObject.NULL)
+            temp.writeText(json.toString())
+            if (!temp.renameTo(target)) {
+                temp.delete()
+                false
+            } else {
+                true
+            }
+        } catch (e: Exception) {
+            RenjanaLog.e(TAG, "Could not write VPN timezone state: ${e.message}")
+            false
         } finally {
             CoreHooks.isContainerFileIo.set(previous)
         }
