@@ -170,6 +170,7 @@
             </intent-filter>
         </activity>
 
+        <receiver android:name="com.fesu.renjana.core.PendingIntentProxyReceiver" android:exported="false" />
         <!-- Container Service (legacy stub, kept for compatibility) -->
         <service
             android:name=".core.ContainerService"
