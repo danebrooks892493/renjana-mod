@@ -114,6 +114,22 @@ object AntiDetection {
     // ---- File Existence Cloaking ----
 
     /**
+     * True when [path] is the active guest's sandbox root, a path inside it, or an
+     * ancestor directory leading to it. Both /data/data and /data/user/0 spellings
+     * are accepted via the canonical form.
+     */
+    private fun isSandboxStoragePath(path: String): Boolean {
+        if (path.isEmpty()) return false
+        for (sandbox in listOfNotNull(allowedSandboxPath, allowedSandboxCanonicalPath)) {
+            if (sandbox.isEmpty()) continue
+            if (path == sandbox) return true
+            if (path.startsWith("$sandbox/")) return true
+            if (sandbox.startsWith("$path/")) return true
+        }
+        return false
+    }
+
+    /**
      * Check if a file path should be hidden from the guest app.
      * Called from File.exists() hook.
      *
@@ -121,6 +137,11 @@ object AntiDetection {
      * @return true if the path should be reported as non-existent
      */
     fun shouldHidePath(path: String): Boolean {
+        // Never cloak the guest's own sandbox, nor any ancestor of it. Without this
+        // the guest sees its files/databases/shared_prefs as non-existent and the
+        // container logs "CRITICAL: Could not create virtual directory" forever.
+        if (isSandboxStoragePath(path)) return false
+
         // Hide container-internal paths
         for (containerPath in containerPaths) {
             if (path.startsWith(containerPath)) {

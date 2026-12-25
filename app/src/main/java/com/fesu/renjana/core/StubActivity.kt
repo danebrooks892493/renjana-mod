@@ -900,6 +900,9 @@ override fun onDestroy() {
     // This ensures we catch all receivers even if the guest crashes
     try {
         (baseContext as? VirtualContext)?.cleanupAllReceivers()
+        // Guest SDKs register against the VirtualContext built in onCreate(), which is
+        // a DIFFERENT instance from the stub's baseContext - clean it too.
+        virtualContext?.cleanupAllReceivers()
     } catch (e: Exception) {
         RenjanaLog.w(TAG, "Receiver cleanup failed: ${e.message}")
     }
