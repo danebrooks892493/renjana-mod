@@ -1,0 +1,11 @@
+diff a/app/src/main/java/com/fesu/renjana/core/StubActivity.kt b/app/src/main/java/com/fesu/renjana/core/StubActivity.kt	(rejected hunks)
+@@ -712,6 +712,10 @@ abstract class StubActivity : Activity() {
+         ActivityStubManager.onStubReleased(instanceId, getStubIndex(), guestClassName)
+         reportStateToService(InstanceNotificationManager.ACTION_STOP_INSTANCE)
+         
++        // FIX: Clean up leaked receivers from guest SDKs (Ads, Firebase, Cronet)
++        (baseContext as? VirtualContext)?.cleanupAllReceivers()
++        
+         guestActivity = null
+         virtualClassLoader = null
+         super.onDestroy()

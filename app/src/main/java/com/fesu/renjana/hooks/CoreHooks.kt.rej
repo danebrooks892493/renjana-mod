@@ -1,0 +1,63 @@
+diff a/app/src/main/java/com/fesu/renjana/hooks/CoreHooks.kt b/app/src/main/java/com/fesu/renjana/hooks/CoreHooks.kt	(rejected hunks)
+@@ -1134,6 +1134,65 @@ object CoreHooks {
+         }
+     }
+ 
++    /**
++     * Hook PendingIntent creation to bypass UID mismatch SecurityException.
++     */
++    fun createPendingIntentHook(): XC_MethodHook {
++        return object : XC_MethodHook() {
++            override fun beforeHookedMethod(param: MethodHookParam) {
++                try {
++                    val context = param.args.firstOrNull { it is android.content.Context } as? android.content.Context ?: return
++                    val instanceId = getCurrentInstanceId(param.method.declaringClass?.classLoader) ?: return
++                    val packageName = context.packageName
++                    if (packageName == "com.fesu.renjana") return
++
++                    val originalIntent = param.args.firstOrNull { it is android.content.Intent } as? android.content.Intent ?: return
++                    
++                    val proxyIntent = android.content.Intent("com.fesu.renjana.ACTION_PROXY_PENDING_INTENT").apply {
++                        setPackage("com.fesu.renjana")
++                        putExtra("RENJANA_INSTANCE_ID", instanceId)
++                        putExtra("RENJANA_ORIGINAL_INTENT", originalIntent)
++                    }
++                    
++                    for (i in param.args.indices) {
++                        if (param.args[i] is android.content.Intent) {
++                            param.args[i] = proxyIntent
++                            break
++                        }
++                    }
++                    
++                    RenjanaLog.v(TAG, "Routed PendingIntent through proxy for instance $instanceId")
++                } catch (e: Exception) {
++                    RenjanaLog.e(TAG, "Error in PendingIntent hook: ${e.message}")
++                }
++            }
++        }
++    }
++
++    /**
++     * Hook TimeZone.getDefault() to return the VPN-matched timezone.
++     */
++    fun createTimeZoneHook(): XC_MethodHook {
++        return object : XC_MethodHook() {
++            override fun afterHookedMethod(param: MethodHookParam) {
++                try {
++                    val instanceId = getCurrentInstanceId(param.method.declaringClass?.classLoader) ?: return
++                    val tz = com.fesu.renjana.utils.VpnTimezoneMatcher.resolvedTimeZoneId(com.fesu.renjana.RenjanaApplication.get())
++                    if (tz != null) {
++                        param.result = java.util.TimeZone.getTimeZone(tz)
++                        RenjanaLog.v(TAG, "TimeZone.getDefault() spoofed to $tz for instance $instanceId")
++                    }
++                } catch (e: Exception) {
++                    RenjanaLog.e(TAG, "Error in TimeZone hook: ${e.message}")
++                }
++            }
++        }
++    }
++
+     fun reset() {
+         currentInstanceId.remove()
+         classLoaderToInstanceId.clear()

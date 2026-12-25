@@ -79,6 +79,8 @@ class VirtualContext(
     private val prefsCache = HashMap<String, SharedPreferences>()
     private val prefsLock = Any()
 
+    private val trackedReceivers = mutableListOf<android.content.BroadcastReceiver>()
+
     init {
         // Ensure the root data dir exists; sub-dirs are created lazily by their getters,
         // mirroring how a real Context guarantees its dirs on first access.
@@ -302,10 +304,18 @@ class VirtualContext(
 
     private fun ensureDir(dir: File?) {
         if (dir == null) return
-        if (!dir.exists() && !dir.mkdirs() && !dir.exists()) {
-            // Don't throw — a getter that fails to mkdir would crash the guest at odd
-            // times. Log and let the subsequent I/O call surface a clearer error.
-            RenjanaLog.w(TAG, "Could not create virtual directory: ${dir.absolutePath}")
+        if (dir.exists()) {
+            if (!dir.isDirectory) {
+                RenjanaLog.e(TAG, "Path exists but is not a directory: ${dir.absolutePath}")
+            }
+            return
+        }
+        val parent = dir.parentFile
+        if (parent != null && !parent.exists()) {
+            ensureDir(parent)
+        }
+        if (!dir.mkdirs() && !dir.exists()) {
+            RenjanaLog.e(TAG, "CRITICAL: Could not create virtual directory: ${dir.absolutePath}")
         }
     }
 }

@@ -124,6 +124,12 @@ object GoogleSignInHook {
      */
     private fun hookSilentSignIn(classLoader: ClassLoader, instanceId: String): Boolean {
         return try {
+            try {
+                classLoader.loadClass("com.google.android.gms.auth.api.signin.GoogleSignInClient")
+            } catch (e: ClassNotFoundException) {
+                RenjanaLog.d(TAG, "GoogleSignInClient not in guest classpath. Skipping silentSignIn hook.")
+                return false
+            }
             val googleSignInClientClass = XposedHelpers.findClass(
                 "com.google.android.gms.auth.api.signin.GoogleSignInClient",
                 classLoader
@@ -174,6 +180,12 @@ object GoogleSignInHook {
      */
     private fun hookGetSignInIntent(classLoader: ClassLoader, instanceId: String): Boolean {
         return try {
+            try {
+                classLoader.loadClass("com.google.android.gms.auth.api.signin.GoogleSignInClient")
+            } catch (e: ClassNotFoundException) {
+                RenjanaLog.d(TAG, "GoogleSignInClient not in guest classpath. Skipping getSignInIntent hook.")
+                return false
+            }
             val googleSignInClientClass = XposedHelpers.findClass(
                 "com.google.android.gms.auth.api.signin.GoogleSignInClient",
                 classLoader
@@ -314,6 +326,12 @@ object GoogleSignInHook {
      */
     private fun hookGetSignedInAccountFromIntent(classLoader: ClassLoader, instanceId: String): Boolean {
         return try {
+            try {
+                classLoader.loadClass("com.google.android.gms.auth.api.signin.GoogleSignIn")
+            } catch (e: ClassNotFoundException) {
+                RenjanaLog.d(TAG, "GoogleSignIn not in guest classpath. Skipping getSignedInAccountFromIntent hook.")
+                return false
+            }
             val googleSignInClass = XposedHelpers.findClass(
                 "com.google.android.gms.auth.api.signin.GoogleSignIn",
                 classLoader
@@ -400,6 +418,12 @@ object GoogleSignInHook {
      */
     private fun hookGetLastSignedInAccount(classLoader: ClassLoader, instanceId: String): Boolean {
         return try {
+            try {
+                classLoader.loadClass("com.google.android.gms.auth.api.signin.GoogleSignIn")
+            } catch (e: ClassNotFoundException) {
+                RenjanaLog.d(TAG, "GoogleSignIn not in guest classpath. Skipping getLastSignedInAccount hook.")
+                return false
+            }
             val googleSignInClass = XposedHelpers.findClass(
                 "com.google.android.gms.auth.api.signin.GoogleSignIn",
                 classLoader
@@ -519,6 +543,12 @@ object GoogleSignInHook {
      */
     private fun hookRequestIdToken(classLoader: ClassLoader, instanceId: String): Boolean {
         return try {
+            try {
+                classLoader.loadClass("com.google.android.gms.auth.api.signin.GoogleSignInOptions\$Builder")
+            } catch (e: ClassNotFoundException) {
+                RenjanaLog.d(TAG, "GoogleSignInOptions.Builder not in guest classpath. Skipping requestIdToken hook.")
+                return false
+            }
             val builderClass = XposedHelpers.findClass(
                 "com.google.android.gms.auth.api.signin.GoogleSignInOptions.Builder",
                 classLoader

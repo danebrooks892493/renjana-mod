@@ -1,0 +1,34 @@
+diff a/app/src/main/java/com/fesu/renjana/hooks/PineHookManager.kt b/app/src/main/java/com/fesu/renjana/hooks/PineHookManager.kt	(rejected hunks)
+@@ -632,6 +636,32 @@ object PineHookManager {
+         }
+     }
+ 
++    private fun hookPendingIntent() {
++        try {
++            val pendingIntentClass = Class.forName("android.app.PendingIntent")
++            for (m in pendingIntentClass.declaredMethods) {
++                if (m.name == "getBroadcast" && m.parameterTypes.contains(android.content.Intent::class.java)) {
++                    safeHook(m, CoreHooks.createPendingIntentHook(), "PendingIntent.getBroadcast")
++                }
++                if (m.name == "getActivity" && m.parameterTypes.contains(android.content.Intent::class.java)) {
++                    safeHook(m, CoreHooks.createPendingIntentHook(), "PendingIntent.getActivity")
++                }
++            }
++        } catch (e: Throwable) {
++            RenjanaLog.w(TAG, "Failed to hook PendingIntent: ${e.message}")
++        }
++    }
++
++    private fun hookTimezone() {
++        try {
++            val timeZoneClass = Class.forName("java.util.TimeZone")
++            val getDefaultMethod = timeZoneClass.getDeclaredMethod("getDefault")
++            safeHook(getDefaultMethod, CoreHooks.createTimeZoneHook(), "TimeZone.getDefault")
++        } catch (e: Throwable) {
++            RenjanaLog.w(TAG, "Failed to hook TimeZone.getDefault: ${e.message}")
++        }
++    }
++
+     /**
+      * Find a method on ActivityThread by name. ActivityThread is hidden API so
+      * we use reflection. Returns null if not found.

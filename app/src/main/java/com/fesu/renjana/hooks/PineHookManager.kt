@@ -245,6 +245,10 @@ object PineHookManager {
                 hookGetStackTrace()
                 hookClassForName()
                 hookProcMaps()
+                
+                // Hook PendingIntent creation to prevent SecurityException
+                hookPendingIntent()
+                hookTimezone()
 
                 // ── Device fingerprint hooks (guarded by per-instance config) ──
                 if (instance != null && instance.config.enableFingerprint) {
